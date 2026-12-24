@@ -143,6 +143,8 @@ textarea.fld{height:110px;padding:12px;font-weight:400;resize:none}
 .tog{width:50px;height:30px;padding:3px;border-radius:15px;background:var(--track);display:flex;flex:none}
 .tog i{display:block;width:24px;height:24px;border-radius:50%;background:#FFF;transition:transform .2s}.tog.on{background:var(--bar)}.tog.on i{transform:translateX(20px)}
 /* 아래에서 올라오는 시트 */
+#app::before{content:"";position:fixed;inset:0;z-index:19;background:#05050B;opacity:0;pointer-events:none;transition:opacity .45s}
+#app.solo::before{opacity:1;pointer-events:auto;transition:none}
 #dim{position:fixed;inset:0;z-index:20;background:rgba(4,4,10,.5);opacity:0;pointer-events:none;transition:opacity .3s}
 #dim.on{opacity:1;pointer-events:auto}
 #peek{position:fixed;left:50%;margin-left:-84px;bottom:0;z-index:21;pointer-events:none;opacity:0;transform:translateY(70%);transition:none}
@@ -332,7 +334,7 @@ var signOf = function(t){ return t.kind === "in" ? "+" : t.biz ? "−" : ""; };
 var byNew = function(a, b){ return b.ts - a.ts; };
 
 // ---------- 화면 상태 ----------
-var S = { tab: "home", space: "p", ym: "", mode: "list", q: "", day: "", sheet: null, say: 0, all: false, budAll: false };
+var S = { tab: "home", space: "p", ym: "", mode: "list", q: "", day: "", sheet: null, say: 0, all: false, budAll: false, solo: 0 };
 function theme(){
   var t = D ? D.set.theme : "auto", dark = t === "dark" || (t !== "light" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -729,6 +731,9 @@ function renderSheet(){
   var pk = $("peek"), show = on && sh.type === "pay";
   if (show) { pk.innerHTML = eyes(sh.mood || "watch", 168, "blink"); placePeek(); }
   pk.className = show ? "on" : "";
+  // 팝업 모드: 창이 올라온 적이 있고 이제 닫혔으면, 가려 두었던 가계부 화면을 보여 줍니다
+  if (S.solo === 1 && on) S.solo = 2;
+  if (S.solo === 2 && !on) { S.solo = 0; $("app").classList.remove("solo"); }
 }
 function placePeek(){
   var el = $("sheet"), pk = $("peek"), kb = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--kb")) || 0;
@@ -902,10 +907,18 @@ function start(){
   if (D.space) S.space = D.space;
   var first = D.sheet ? find(D.sheet) : null;
   if (first) S.space = first.biz ? "b" : "p";
+  // 결제 직후에 열렸다면(팝업 모드): 가계부 화면은 어두운 바탕으로 가려 두고, 아래에서 창만 올라옵니다. 고르거나 닫으면 가계부가 나타납니다.
+  if (first) { S.solo = 1; $("app").classList.add("solo"); }
   render();
   if (D.toast) setTimeout(function(){ toast(D.toast); }, 300);
-  // 결제 직후에 열렸다면: 화면이 뜬 뒤 시트가 아래에서 올라옵니다
-  if (first) setTimeout(function(){ openSheet({ type: "pay", id: first.id }); }, 350);
+  if (first) whenShown(function(){ openSheet({ type: "pay", id: first.id }); });
+}
+// 화면이 실제로 보이기 시작한 뒤에 실행합니다 (보이기도 전에 창이 올라와 버리면 올라오는 모습을 못 봅니다)
+function whenShown(fn){
+  var done = false, go = function(ms){ if (done) return; done = true; setTimeout(fn, ms); };
+  if (!document.hidden) { go(900); return; }
+  document.addEventListener("visibilitychange", function(){ if (!document.hidden) go(450); });
+  setTimeout(function(){ go(0); }, 5000);
 }
 if (D) start();
 else { theme(); $("view").innerHTML = '<div class="boot">' + eyes("glare", 120) + '<b>가계부를 열지 못했어요</b><span>내역을 받지 못했어요. 닫았다가 다시 열어주세요.</span></div>'; }

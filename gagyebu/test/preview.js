@@ -331,6 +331,9 @@ async function main() {
     let d2 = run({ dir, realTimers: true, config: { runsInApp: true }, args: { plainTexts: ["카카오페이\n배달의민족에서 19,800원 결제 완료"] }, WebView })
     await page.waitForSelector(".hero")
     ok("sheet is not there at first, then slides up", (await page.getAttribute("#sheet", "class")) !== "on")
+    // 팝업 모드: 창이 올라오기 전부터 가계부 화면은 어두운 바탕으로 가려져 있습니다
+    const veil = () => page.evaluate(() => [document.getElementById("app").classList.contains("solo"), getComputedStyle(document.getElementById("app"), "::before").opacity])
+    ok("pop-up mode: the app is hidden behind a dark backdrop", JSON.stringify(await veil()) === '[true,"1"]', await veil())
     await sheetOpen(); await page.waitForSelector("#peek.on")
     ok("pay sheet: shop, amount, auto category", (await page.textContent("#sheet .sh .rt b")) === "배달의민족" && (await page.textContent("#sheet .sh .ra")) === "19,800원" && (await page.textContent("#sheet .st")).includes("식비로 자동 분류했어요"), await page.textContent("#sheet .st"))
     ok("pay sheet: maenun says something", (await page.textContent("#sheet .bubble")).length > 3, await page.textContent("#sheet .bubble"))
@@ -340,7 +343,8 @@ async function main() {
     await page.click('#sheet [data-act="memo"]')
     await page.fill("#p-memo", "야식")
     await page.click('#sheet [data-act="ok"]'); await sheetClosed()
-    await page.waitForTimeout(150)
+    await page.waitForTimeout(700)
+    ok("pop-up mode ends when the sheet closes: the app appears", JSON.stringify(await veil()) === '[false,"0"]', await veil())
     ok("memo saved from the sheet", data().tx.find((t) => t.amt === 19800).memo === "야식")
     ok("no page errors (pay)", errors.length === 0, errors)
     dismiss(); await d2
