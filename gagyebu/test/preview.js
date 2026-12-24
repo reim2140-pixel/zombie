@@ -56,7 +56,11 @@ async function main() {
       }
       present() { return new Promise((res) => { dismiss = res }) }
     }
-    const shot = (name) => page.screenshot({ path: path.join(out, `${name}-${scheme}.png`) })
+    const shot = async (name) => {
+      await page.waitForFunction(() => { const t = document.getElementById("toast"); return !t || t.className !== "on" })
+      await page.waitForTimeout(250)
+      await page.screenshot({ path: path.join(out, `${name}-${scheme}.png`) })
+    }
     const data = () => JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8"))
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 
