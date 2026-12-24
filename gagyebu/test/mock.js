@@ -54,14 +54,13 @@ function makeEnv(opts) {
   }
   class Alert { addAction() {} async present() { env.alerts.push({ title: this.title, message: this.message }); return opts.alertPick || 0 } }
   class Request { constructor(url) { this.url = url } async loadString() { if (opts.request) return opts.request(this.url); throw new Error("no network") } }
-  // 가짜 화면: 화면에 넘긴 내용(__boot 등)은 html 뒤에 붙여 두어 시험에서 찾아볼 수 있게 합니다. 화면의 답을 기다리는 호출은 끝나지 않습니다.
-  // 띄우면 잠깐 보였다가(presentMs) 사람이 닫은 것처럼 끝납니다.
+  // 가짜 화면: 앱이 화면에 보낸 말은 html 뒤에 붙여 두어 시험에서 찾아볼 수 있게 합니다.
+  // 화면의 말을 기다리는 호출에는 '보여요' 인사를 한 번 돌려주고, 그 뒤로는 답하지 않습니다. 띄우면 잠깐 뒤(presentMs)에 사람이 닫은 것처럼 끝납니다.
   const WebViewClass = opts.WebView || class {
-    async loadHTML(html) { this.html = html; env.webviews.push(this) }
+    async loadHTML(html) { this.html = html; this.said = 0; env.webviews.push(this) }
     evaluateJavaScript(js, wait) {
-      if (wait) return new Promise(() => {})
+      if (wait) return this.said++ ? new Promise(() => {}) : Promise.resolve(JSON.stringify({ type: "hello", vis: "visible", w: 393, h: 800, raf: 9 }))
       this.html += "\n" + js
-      if (/__probe/.test(js)) return Promise.resolve(JSON.stringify({ vis: "visible", w: 393, h: 800, raf: 9, boot: 1 }))
       return Promise.resolve(1)
     }
     present() { env.presented++; return new Promise((res) => setTimeout(res, opts.presentMs || 60)) }

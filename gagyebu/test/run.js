@@ -222,7 +222,7 @@ async function main() {
   await api.handleUI(u, { type: "setopt", theme: "dark" })
   eq("theme", u.set.theme, "dark")
   const vs = api.viewState(u, { sheet: u.tx[0].id })
-  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.0.2", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
+  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.0.3", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
   // 백업: 복사 → 되돌리기
   await api.handleUI(u, { type: "copybackup" })
   const backup = env0.pasteboard
@@ -291,47 +291,52 @@ async function main() {
   const logLen = JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length
   env = await run({ dir, args: { plainTexts: ["nagcheck 배달의민족"] } })
   eq("old nag automation is harmless", [env.output, JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length], ["SKIP", logLen])
-  // 화면은 내역보다 먼저 뜹니다: 처음 넘기는 HTML 에는 내역이 없고(불러오는 중), 읽은 뒤 __boot 로 채웁니다
+  // 앱 화면 열기: 내역은 화면을 만들 때 함께 넣습니다. 띄우는 순간과 그 직후에는 화면에 아무 말도 걸지 않습니다
+  // (아이폰에서 확인: 그때 말을 걸면 화면이 떨어져 나가 까만 화면만 남습니다)
   env = await run({ dir, config: { runsInApp: true } })
-  const htmlOnly = env.webviews[0].html.split("\n</html>")[0]
-  eq("screen first, data after", [/var D = \/\*__DATA__\*\/null;/.test(htmlOnly), /window\.__stage&&window\.__stage\("내역 파일을 찾는 중"\)/.test(env.webviews[0].html), /window\.__boot&&window\.__boot\(\{"now":/.test(env.webviews[0].html), /"perf":\{"cloud":0,"html":\d+,"load":\d+,"wait":0,"total":\d+\}/.test(env.webviews[0].html)], [true, true, true, true])
-  // 여는 화면에 버전이 들어가고, 닫으면 화면 쪽 뒷정리(__bye)를 합니다. 띄운 뒤에는 정말 보이는지 화면에 물어봅니다
-  eq("boot page carries version, visible check, clean shutdown", [/var PERF = null, bootAt = Date\.now\(\), bootTimer = 0, VER = "2\.0\.2";/.test(htmlOnly), /window\.__probe&&window\.__probe\(\)/.test(env.webviews[0].html), /window\.__bye&&window\.__bye\(\)/.test(env.webviews[0].html), env.presented, env.completed], [true, true, true, 1, true])
-  // 눈으로도 잘 보이는지 한 번만 물어봅니다: '잘 보여요' 라고 답하면 화면을 거쳐 기록하고(__look), 다음부터는 묻지 않습니다
-  const ldir = tmp()
-  await run({ dir: ldir, args: { plainTexts: ["출금 3,000원\n입출금통장(1234) → 김밥천국"] } })
-  env = await run({ dir: ldir, presentMs: 400, config: { runsInApp: true } })
-  eq("asks once whether the screen looks right", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /window\.__look&&window\.__look\(\)/.test(env.webviews[0].html)], [1, "가계부 화면이 잘 보이나요?", true])
-  const looked = JSON.parse(fs.readFileSync(path.join(ldir, "gagyebu-data", "data.json"), "utf8")); looked.set.look = 1
-  fs.writeFileSync(path.join(ldir, "gagyebu-data", "data.json"), JSON.stringify(looked))
-  env = await run({ dir: ldir, presentMs: 400, config: { runsInApp: true } })
-  eq("does not ask again", env.alerts.length, 0)
-  // '까맣게 보여요' 라고 답하면: 한 번 더 띄우고, 어디까지 왔는지 적힌 창을 보여 줍니다
-  env = await run({ dir: tmp(), presentMs: 400, alertPick: 1, config: { runsInApp: true } })
-  eq("black screen answer: shows again and explains", [env.presented, env.alerts.length, env.alerts[1] && env.alerts[1].title, /까맣게 보인다고 답함/.test(env.alerts[1] ? env.alerts[1].message : ""), /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env.alerts[1] ? env.alerts[1].message : ""), /버전 2\.0\.2/.test(env.alerts[1] ? env.alerts[1].message : "")], [2, 2, "화면이 까맣게 보이는 문제", true, true, true])
-  // 띄웠는데 화면이 보이지 않는 경우(띄우기에 실패): 다시 띄워서 보이게 합니다
-  const hid = { shown: 0, html: "" }
-  class HiddenView {
-    async loadHTML(html) { hid.html = html }
-    evaluateJavaScript(js, wait) {
-      if (wait) return new Promise(() => {})
-      hid.html += "\n" + js
-      if (/__probe/.test(js)) return Promise.resolve(JSON.stringify({ vis: hid.shown >= 2 ? "visible" : "hidden", w: hid.shown >= 2 ? 393 : 0, h: hid.shown >= 2 ? 800 : 0, raf: 0, boot: 1 }))
-      return Promise.resolve(1)
-    }
-    present() { hid.shown++; return hid.shown === 1 ? new Promise(() => {}) : new Promise((res) => setTimeout(res, 300)) }
+  const sentAfter = env.webviews[0].html.split("\n</html>")[1] || ""
+  eq("data is built into the page, nothing is sent to it while it appears", [/var D = \{"now":/.test(env.webviews[0].html), /window\./.test(sentAfter), env.presented, env.alerts.length, env.completed], [true, false, 1, 0, true])
+  eq("page carries how long reading took", /"perf":\{"cloud":0,"load":\d+,"wait":0\}/.test(env.webviews[0].html), true)
+  // 화면이 '보여요' 인사를 하지 않는 경우(뜨지 않은 것): 7초 뒤 어디까지 왔는지 적힌 창을 보여 줍니다
+  class SilentView {
+    async loadHTML(html) { this.html = html }
+    evaluateJavaScript() { return new Promise(() => {}) }
+    present() { return new Promise((res) => setTimeout(res, 400)) }
   }
-  env = await run({ dir: ldir, config: { runsInApp: true }, WebView: HiddenView })
-  eq("hidden screen: shown again until visible", [hid.shown, /__boot\(\{"now":/.test(hid.html), env.alerts.length, env.completed], [2, true, 0, true])
-  // 띄우기가 번번이 곧바로 끝나 버리는 경우: 세 번까지 해 보고, 안 되면 이유를 적은 창을 보여 주고 끝납니다
-  const flop = { shown: 0 }
+  env = await run({ dir, config: { runsInApp: true }, WebView: SilentView })
+  eq("screen that never says hello: explains with the steps", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env.alerts[0] ? env.alerts[0].message : ""), /화면을 띄움/.test(env.alerts[0] ? env.alerts[0].message : ""), /버전 2\.0\.3/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [1, "가계부 화면을 띄우지 못했어요", true, true, true, true])
+  // 띄우기가 곧바로 끝나 버리는 경우(띄우지 못함): 조용히 끝나지 않고 알려 줍니다
   class FlopView {
     async loadHTML() {}
-    evaluateJavaScript(js, wait) { if (wait) return new Promise(() => {}); if (/__probe/.test(js)) return Promise.resolve(JSON.stringify({ vis: "hidden", w: 0, h: 0, raf: 0, boot: 0 })); return Promise.resolve(1) }
-    present() { flop.shown++; return Promise.resolve() }
+    evaluateJavaScript() { return new Promise(() => {}) }
+    present() { return Promise.resolve() }
   }
-  env = await run({ dir: ldir, config: { runsInApp: true }, WebView: FlopView })
-  eq("screen that never shows: tries three times, explains, ends", [flop.shown, env.alerts.length >= 1, env.alerts[0] && env.alerts[0].title, /띄우자마자 끝남/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [3, true, "가계부 화면을 띄우지 못했어요", true, true])
+  env = await run({ dir, config: { runsInApp: true }, WebView: FlopView })
+  eq("screen that closes at once: explains", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /띄우자마자 끝남/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [1, "가계부 화면을 띄우지 못했어요", true, true])
+  // 화면 준비가 끝나지 않는 경우: 끝없이 기다리지 않고 알려 주고 끝납니다
+  class DeadView {
+    loadHTML() { return new Promise(() => {}) }
+    evaluateJavaScript() { return new Promise(() => {}) }
+    present() { deadShown++; return new Promise(() => {}) }
+  }
+  let deadShown = 0
+  env = await run({ dir, config: { runsInApp: true }, WebView: DeadView })
+  eq("screen that never gets ready: explains and ends", [deadShown, env.alerts.length, env.alerts[0] && env.alerts[0].title, /화면 준비가 끝나지 않음/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [0, 1, "가계부 화면을 만들지 못했어요", true, true])
+  // 화면이 말을 걸어 오면(사람이 무언가 눌렀을 때) 그때만 대답합니다
+  const talk = { n: 0, sent: [] }
+  class TalkView {
+    async loadHTML() {}
+    evaluateJavaScript(js, wait) {
+      if (!wait) { talk.sent.push(js.slice(0, 24)); return Promise.resolve(1) }
+      talk.n++
+      if (talk.n === 1) return Promise.resolve(JSON.stringify({ type: "hello", vis: "visible", w: 393, h: 800, raf: 30 }))
+      if (talk.n === 2) return Promise.resolve(JSON.stringify({ type: "refresh" }))
+      return new Promise(() => {})
+    }
+    present() { return new Promise((res) => setTimeout(res, 300)) }
+  }
+  env = await run({ dir, config: { runsInApp: true }, WebView: TalkView })
+  eq("answers only when the page speaks first (not to the hello)", [talk.n, talk.sent, env.alerts.length], [3, ["window.__setData({\"now\":"], 0])
   // 앱 안에서 열렸으면 무슨 일이 있어도 화면을 띄웁니다: 거래가 아닌 글이 들어와도, 이미 기록한 알림이 다시 들어와도(또 적지는 않습니다)
   const adir = tmp()
   await run({ dir: adir, args: { plainTexts: ["출금 3,000원\n입출금통장(1234) → 김밥천국"] } })
@@ -340,33 +345,6 @@ async function main() {
   eq("in app: repeated alert text opens the app without recording twice", [env.webviews.length, env.presented, again1.tx.length, again1.log.length], [1, 1, 1, 1])
   env = await run({ dir: adir, config: { runsInApp: true }, args: { plainTexts: ["오늘의 혜택이 도착했어요"] } })
   eq("in app: non-payment text still opens the app", [env.webviews.length, env.presented, /"toast":"무시: /.test(env.webviews[0] ? env.webviews[0].html : "")], [1, 1, true])
-  // 화면 준비가 끝나지 않는 경우: 기다리다 먼저 띄우고, 한 번 다시 만들어서 엽니다. 그 사이 어디서 멈췄는지 알림창으로 알려 줍니다
-  const seen = { tries: 0, shown: 0, html: "" }
-  class SlowView {
-    loadHTML(html) { seen.tries++; if (seen.tries === 1) return new Promise(() => {}); seen.html = html; return Promise.resolve() }
-    evaluateJavaScript(js, wait) { if (wait) return new Promise(() => {}); seen.html += "\n" + js; if (/__probe/.test(js)) return Promise.resolve(JSON.stringify({ vis: "visible", w: 393, h: 800, raf: 3, boot: 1 })); return Promise.resolve(1) }
-    present() { seen.shown++; return new Promise((res) => setTimeout(res, 400)) }
-  }
-  const env2 = await run({ dir: ldir, config: { runsInApp: true }, WebView: SlowView })
-  eq("slow screen: shown first, made again, then filled", [seen.tries, seen.shown, /__boot\(\{"now":/.test(seen.html), /__bye\(\)/.test(seen.html), env2.completed], [2, 1, true, true, true])
-  eq("slow screen: alert says where it is stuck", [env2.alerts.length >= 1, /열리지 않고 있어요/.test(env2.alerts[0] ? env2.alerts[0].title : ""), /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env2.alerts[0] ? env2.alerts[0].message : ""), /화면 준비가 늦어 먼저 띄움/.test(env2.alerts[0] ? env2.alerts[0].message : ""), /버전 2\.0\.2/.test(env2.alerts[0] ? env2.alerts[0].message : "")], [true, true, true, true, true])
-  // 화면이 끝내 준비되지 않고 사람이 닫은 경우: 멈춰 있지 않고 끝납니다
-  class DeadView {
-    loadHTML() { return new Promise(() => {}) }
-    evaluateJavaScript() { return new Promise(() => {}) }
-    present() { return new Promise((res) => setTimeout(res, 300)) }
-  }
-  env = await run({ dir: ldir, config: { runsInApp: true }, WebView: DeadView })
-  eq("dead screen: ends when closed, alert shown", [env.completed, env.alerts.length >= 1, /화면을 다시 만드는 중/.test(env.alerts[env.alerts.length - 1].message)], [true, true, true])
-  // 화면은 떴지만 대답이 없는 경우(멈춘 화면): 기다리다 지나가고, 닫으면 끝납니다
-  class MuteView {
-    async loadHTML(html) { this.html = html }
-    evaluateJavaScript() { return new Promise(() => {}) }
-    present() { return new Promise((res) => setTimeout(res, 400)) }
-  }
-  env = await run({ dir: ldir, config: { runsInApp: true }, WebView: MuteView })
-  eq("mute screen: ends when closed, alert names the step", [env.completed, env.alerts.length >= 1, /화면이 대답하지 않음/.test(env.alerts[env.alerts.length - 1].message)], [true, true, true])
-
   // 아이클라우드에 둔 경우: 이미 내려받아 둔 파일이면 '내려받기'를 기다리지 않고, 아니면 기다립니다
   const cdir = path.join(tmp(), "Mobile Documents", "iCloud~dk~simonbs~Scriptable", "Documents")
   await run({ dir: cdir, args: { plainTexts: ["출금 3,000원\n입출금통장(1234) → 김밥천국"] } })
@@ -380,14 +358,14 @@ async function main() {
   eq("local: never asks icloud", env.downloads, 0)
   // 아이클라우드가 끝내 답하지 않아도 멈춰 있지 않습니다: 몇 초만 기다리고, 아이폰에 있는 파일이면 그대로 엽니다
   env = await run({ dir: cdir, downloaded: false, stuck: true, config: { runsInApp: true } })
-  eq("icloud stuck: opens anyway with the file on the phone", [/__stage\("아이클라우드에서 내역 파일을 받는 중"\)/.test(env.webviews[0].html), /window\.__boot&&window\.__boot\(\{"now":/.test(env.webviews[0].html), /김밥천국/.test(env.webviews[0].html)], [true, true, true])
+  eq("icloud stuck: opens anyway with the file on the phone", [/var D = \{"now":/.test(env.webviews[0].html), /김밥천국/.test(env.webviews[0].html), /"perf":\{"cloud":1,/.test(env.webviews[0].html), env.alerts.length], [true, true, true, 0])
   // 파일이 아이폰에서 내려가 자리표(.data.json.icloud)만 남았고 끝내 못 받으면: 빈 가계부로 덮어쓰지 않고 못 읽었다고 알려 줍니다
   const gdir = path.join(tmp(), "Mobile Documents", "iCloud~dk~simonbs~Scriptable", "Documents")
   await run({ dir: gdir, args: { plainTexts: ["출금 3,000원\n입출금통장(1234) → 김밥천국"] } })
   const gd = path.join(gdir, "gagyebu-data")
   for (const f of fs.readdirSync(gd)) if (/\.json$/.test(f)) fs.renameSync(path.join(gd, f), path.join(gd, "." + f + ".icloud"))
   env = await run({ dir: gdir, downloaded: false, stuck: true, config: { runsInApp: true } })
-  eq("icloud placeholder: says it could not read, never starts empty", [/__fail\("내역 파일을 읽지 못했어요/.test(env.webviews[0].html), /__boot\(\{/.test(env.webviews[0].html), fs.existsSync(path.join(gd, "data.json"))], [true, false, false])
+  eq("icloud placeholder: says it could not read, never starts empty", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /내역 파일을 읽지 못했어요/.test(env.alerts[0] ? env.alerts[0].message : ""), env.webviews.length, fs.existsSync(path.join(gd, "data.json"))], [1, "가계부 오류", true, 0, false])
   env = await run({ dir: gdir, downloaded: false, stuck: true, args: { plainTexts: ["출금 4,000원\n입출금통장(1234) → 분식집"] } })
   eq("icloud placeholder: alert kept for later instead of lost", [env.output, fs.existsSync(path.join(gd, "data.json")), /분식집/.test(fs.readFileSync(path.join(gd, "inbox.txt"), "utf8"))], ["보관: 나중에 반영", false, true])
 

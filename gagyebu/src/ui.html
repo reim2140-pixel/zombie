@@ -106,7 +106,7 @@ h1,h2{margin:0}
 .more{display:block;width:100%;height:44px;font-size:13px;font-weight:800;color:var(--accent);text-align:left;padding:0 4px}
 #dock:empty{display:none}
 .boot{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:0 34px 80px;text-align:center;color:var(--sub);font-size:14px;line-height:1.55}
-.boot b{color:var(--ink);font-size:18px;font-weight:800;margin-top:14px}.boot #boot-h{font-size:12.5px;min-height:40px}.boot .ver{font-size:11.5px;opacity:.6}
+.boot b{color:var(--ink);font-size:18px;font-weight:800;margin-top:14px}
 .empty{display:flex;flex-direction:column;align-items:center;gap:14px;padding:30px 10px 10px;color:var(--sub);font-size:14px;text-align:center;line-height:1.55}
 .tiles{display:flex;gap:12px;margin:12px 20px 0;padding:18px;border-radius:26px;background:var(--panel)}
 .tiles div{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
@@ -215,12 +215,43 @@ var D = /*__DATA__*/null;
 /*__MAENUN__*/
 
 // ---------- 스크립트(가계부 본체)와 주고받기 ----------
+// 화면이 뜨는 동안(띄운 직후)에 앱과 말을 주고받으면 화면이 까맣게 남는 일이 있습니다 (아이폰에서 확인).
+// 그래서 보낼 말은 모아 두었다가, 화면이 자리 잡은 뒤(처음 2.5초, 다시 보이게 된 뒤 1.5초)에 하나씩 보냅니다.
 window.__q = []; window.__waiting = false;
-window.__pump = function(){ if (window.__q.length) completion(window.__q.shift()); else window.__waiting = true; };
-function send(msg){ var s = JSON.stringify(msg); if (window.__waiting){ window.__waiting = false; completion(s); } else window.__q.push(s); }
+var holdUntil = Date.now() + 2500, flushT = 0;
+function flush(){
+  if (!window.__waiting || !window.__q.length) return;
+  var wait = holdUntil - Date.now();
+  if (wait > 0) { clearTimeout(flushT); flushT = setTimeout(flush, wait + 30); return; }
+  window.__waiting = false; completion(window.__q.shift());
+}
+window.__pump = function(){ window.__waiting = true; flush(); };
+function send(msg){ window.__q.push(JSON.stringify(msg)); flush(); }
 window.__setData = function(d){ if (!D) return 0; grabEdit(); grabPay(); D = d; if (d.toast) toast(d.toast); render(); return 1; };
 // 다른 앱에 갔다 돌아오면(그 사이 알림으로 내역이 적혔을 수 있으니) 최신 내용으로 다시 그립니다.
-document.addEventListener("visibilitychange", function(){ if (D && !document.hidden) send({ type: "refresh" }); });
+// (처음 화면에 뜨는 순간에는 받지 않습니다: 방금 받은 내용이고, 뜨는 중에는 앱에 말을 걸면 안 됩니다.)
+var seenOnce = !document.hidden, REFRESH = JSON.stringify({ type: "refresh" });
+document.addEventListener("visibilitychange", function(){
+  if (document.hidden) return;
+  holdUntil = Math.max(holdUntil, Date.now() + 1500);
+  helloSoon();
+  if (!seenOnce) { seenOnce = true; return; }
+  if (D && window.__q.indexOf(REFRESH) < 0) send({ type: "refresh" });
+});
+// 화면이 실제로 보이면 앱에 한 번 인사합니다. 앱은 이 인사가 없으면 화면이 뜨지 않은 것으로 보고 이유를 알려 줍니다.
+var rafN = 0, rafEnd = Date.now() + 30000, helloed = false, helloT = 0;
+(function tick(){ rafN++; if (Date.now() < rafEnd && window.requestAnimationFrame) requestAnimationFrame(tick); })();
+function helloSoon(){
+  if (helloed) return;
+  clearTimeout(helloT);
+  helloT = setTimeout(function(){
+    if (helloed || document.hidden) return;
+    if (Date.now() < holdUntil) { helloSoon(); return; }
+    helloed = true;
+    send({ type: "hello", vis: document.visibilityState || "?", w: window.innerWidth || 0, h: window.innerHeight || 0, raf: rafN });
+  }, Math.max(100, holdUntil - Date.now() + 60));
+}
+helloSoon();
 
 // ---------- 도구 ----------
 var DAY = 86400000, WD = ["일","월","화","수","목","금","토"];
@@ -581,7 +612,7 @@ function setView(){
   var ba = D.backupAt ? new Date(D.backupAt) : null;
   h += '<section class="box"><h2>백업</h2><div class="note">' + (ba ? "마지막 백업 · " + (ba.getMonth() + 1) + "월 " + ba.getDate() + "일 " + hhmm(D.backupAt) + (D.backupWhere ? " · " + esc(D.backupWhere) : "") : "하루에 한 번 자동으로 백업해요 (최근 14일)") + '</div><div class="btns"><button class="b" data-act="copybackup">백업 내용 복사</button><button class="b" data-act="restore">되돌리기</button></div></section>';
   h += '<section class="box"><h2>내보내기</h2><div class="btns"><button class="b" data-act="csv" data-v="personal">개인 내역</button><button class="b" data-act="csv" data-v="biz">사업 내역</button><button class="b" data-act="csv" data-v="buy">매입 장부</button></div><div class="note">복사한 뒤 엑셀이나 메모에 붙여넣으면 돼요.</div></section>';
-  h += '<section class="box"><h2>도움말</h2><div class="btns"><button class="b" data-act="help">단축어 연결 방법</button><button class="b" data-act="log">알림 기록</button></div><div class="btns"><button class="b" data-act="update">업데이트 확인</button></div><div class="note">버전 ' + esc(D.version) + ' · 데이터는 이 아이폰 안에만 저장돼요.' + (PERF ? '<br>여는 데 ' + sec1(PERF.total) + ' (화면 ' + sec1(PERF.html) + ' · 내역 읽기 ' + sec1(PERF.load) + (PERF.wait > 200 ? ' · 그중 아이클라우드 기다림 ' + sec1(PERF.wait) : "") + ') · 저장 위치 ' + (PERF.cloud ? "아이클라우드" : "아이폰") : "") + '</div></section>';
+  h += '<section class="box"><h2>도움말</h2><div class="btns"><button class="b" data-act="help">단축어 연결 방법</button><button class="b" data-act="log">알림 기록</button></div><div class="btns"><button class="b" data-act="update">업데이트 확인</button></div><div class="note">버전 ' + esc(D.version) + ' · 데이터는 이 아이폰 안에만 저장돼요.' + (PERF ? '<br>내역 읽기 ' + sec1(PERF.load) + (PERF.wait > 200 ? ' (아이클라우드 기다림 ' + sec1(PERF.wait) + ')' : "") + ' · 저장 위치 ' + (PERF.cloud ? "아이클라우드" : "아이폰") : "") + '</div></section>';
   return h;
 }
 
@@ -864,8 +895,7 @@ var sayTimer = setInterval(function(){
 }, 6000);
 
 // ---------- 시작 ----------
-// 앱은 화면부터 띄우고(불러오는 중) 내역을 다 읽으면 __boot 로 넘겨줍니다. 읽기가 느려도 빈 화면만 보이지 않게 하려는 것입니다.
-var PERF = null, bootAt = Date.now(), bootTimer = 0, VER = "__VER__";
+var PERF = null;
 function start(){
   if (D.perf) PERF = D.perf;
   if (D.tab) S.tab = D.tab;
@@ -877,33 +907,8 @@ function start(){
   // 결제 직후에 열렸다면: 화면이 뜬 뒤 시트가 아래에서 올라옵니다
   if (first) setTimeout(function(){ openSheet({ type: "pay", id: first.id }); }, 350);
 }
-function bootTick(){
-  var sec = Math.round((Date.now() - bootAt) / 1000), t = $("boot-t"), h = $("boot-h");
-  if (t) t.textContent = sec >= 3 ? sec + "초째" : "";
-  if (h) h.textContent = sec >= 8 ? "오래 걸리면 아이클라우드에서 내역 파일을 받는 중일 수 있어요. 와이파이나 데이터 연결을 확인해 주세요." : "";
-}
-function bootScreen(){
-  theme();
-  $("view").innerHTML = '<div class="boot">' + eyes("watch", 120, "blink") + '<b>가계부를 여는 중</b><span id="boot-s">화면을 준비하는 중</span><span id="boot-t"></span><span id="boot-h"></span>' + (VER.charAt(0) === "_" ? "" : '<span class="ver">버전 ' + esc(VER) + '</span>') + '</div>';
-  bootTimer = setInterval(bootTick, 1000);
-}
-window.__stage = function(x){ var e = $("boot-s"); if (e) e.textContent = x; return 1; };
-window.__fail = function(x){ clearInterval(bootTimer); var v = $("view"); if (v) v.innerHTML = '<div class="boot">' + eyes("glare", 120) + '<b>가계부를 열지 못했어요</b><span>' + esc(x) + '</span><span>닫았다가 다시 열어주세요.</span></div>'; return 1; };
-// 화면이 정말 보이는 중인지 앱이 물어봅니다: 보임 여부, 크기, 그려진 장면 수(처음 30초 동안만 셉니다)
-var rafN = 0, rafEnd = Date.now() + 30000;
-(function tick(){ rafN++; if (Date.now() < rafEnd && window.requestAnimationFrame) requestAnimationFrame(tick); })();
-window.__probe = function(){ return JSON.stringify({ vis: document.visibilityState || "?", w: window.innerWidth || 0, h: window.innerHeight || 0, raf: rafN, boot: D ? 1 : 0 }); };
-window.__look = function(){ send({ type: "look" }); return 1; };
-// 앱을 닫을 때: 기다리던 것을 끝내고, 움직이는 그림과 시계를 멈춥니다 (닫힌 화면이 뒤에서 계속 일하지 않게)
-window.__bye = function(){
-  clearInterval(bootTimer); clearInterval(sayTimer);
-  try { $("app").innerHTML = ""; } catch (e) {}
-  if (window.__waiting) { window.__waiting = false; try { completion("null"); } catch (e) {} }
-  window.__q = [];
-  return 1;
-};
-window.__boot = function(d){ if (D) return 0; clearInterval(bootTimer); D = d; start(); return 1; };
-if (D) start(); else bootScreen();
+if (D) start();
+else { theme(); $("view").innerHTML = '<div class="boot">' + eyes("glare", 120) + '<b>가계부를 열지 못했어요</b><span>내역을 받지 못했어요. 닫았다가 다시 열어주세요.</span></div>'; }
 </script>
 </body>
 </html>

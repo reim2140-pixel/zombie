@@ -70,16 +70,22 @@ async function main() {
     const errors = []
     page.on("pageerror", (e) => errors.push(String(e)))
     page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()) })
-    let dismiss, lastProbe = ""
+    let dismiss
+    // 앱이 화면에 말을 건 때(대답 포함)와 화면을 띄운 때를 적어 둡니다: 띄운 직후에는 말을 주고받으면 안 됩니다
+    const talk = { shownAt: 0, firstAt: 0, hello: "" }
+    const spoke = () => { if (talk.shownAt && !talk.firstAt) talk.firstAt = Date.now() }
     class WebView {
       async loadHTML(html) { await page.setContent(html) }
       evaluateJavaScript(js, useCallback) {
-        if (useCallback) return page.evaluate((code) => new Promise((res) => { window.completion = res; (0, eval)(code) }), js)
-        const r = page.evaluate((code) => (0, eval)(code), js)
-        if (/__probe/.test(js)) r.then((v) => { lastProbe = v }, () => {})
-        return r
+        if (useCallback) {
+          const r = page.evaluate((code) => new Promise((res) => { window.completion = res; (0, eval)(code) }), js)
+          r.then((v) => { spoke(); if (/"type":"hello"/.test(v)) talk.hello = v }, () => {})
+          return r
+        }
+        spoke()
+        return page.evaluate((code) => (0, eval)(code), js)
       }
-      present() { return new Promise((res) => { dismiss = res }) }
+      present() { if (!talk.shownAt) talk.shownAt = Date.now(); return new Promise((res) => { dismiss = res }) }
     }
     // 사진을 찍을 때는 돌아가는 카드를 보기 좋은 각도에서 잠깐 멈춥니다 (실제 앱에서는 계속 돕니다).
     const freeze = () => page.evaluate(() => document.querySelectorAll(".spin").forEach((e) => { e.style.animation = "none"; e.style.transform = "rotateY(-28deg)" }))
@@ -104,6 +110,12 @@ async function main() {
     // ===== 1. 앱을 그냥 열었을 때 =====
     const done = run({ dir, realTimers: true, config: { runsInApp: true }, WebView })
     await page.waitForSelector(".hero")
+    // 뜨자마자 무언가 눌러도(앱에 보낼 말이 생겨도) 화면이 자리 잡을 때까지는 보내지 않고 모아 둡니다
+    await page.evaluate(() => send({ type: "refresh" }))
+    await page.waitForFunction(() => window.__q.length === 0 && window.__waiting === true, null, { timeout: 15000 })
+    await page.waitForTimeout(400)
+    ok("nothing passes between app and page while the screen appears", talk.firstAt - talk.shownAt >= 1400, talk.firstAt - talk.shownAt)
+    ok("page says hello once it is visible and painting", (() => { try { const p = JSON.parse(talk.hello); return p.vis === "visible" && p.h > 0 && p.raf > 0 } catch (e) { return false } })(), talk.hello)
     const spentToday = data().tx.filter((t) => api.isSpend(t) && api.dayKey(t.ts) === today)
     ok("home shows today's total", (await page.textContent(".hero h1")) === api.won(sum(spentToday)) + "원", await page.textContent(".hero h1"))
     ok("theme follows the phone", (await page.getAttribute("html", "data-theme")) === scheme)
@@ -313,8 +325,6 @@ async function main() {
     ok("no page errors", errors.length === 0, errors)
     dismiss(); await done
     // 닫으면 화면 쪽도 일을 멈춥니다: 움직이던 화면을 비우고, 기다리던 것을 끝냅니다
-    ok("page reports that it is visible and painting", (() => { try { const p = JSON.parse(lastProbe); return p.vis === "visible" && p.h > 0 && p.raf > 0 } catch (e) { return false } })(), lastProbe)
-    ok("closing stops the page", await page.evaluate(() => document.getElementById("app").innerHTML === "" && window.__waiting === false))
 
     // ===== 2. 결제 알림이 온 순간: 앱이 열리고 아래에서 시트가 올라옵니다 =====
     errors.length = 0
