@@ -266,7 +266,15 @@ async function main() {
     await page.waitForFunction((b) => document.querySelector('[data-act="opt"][data-v="weekly"]').getAttribute("aria-checked") === String(!b), before)
     await page.waitForTimeout(150)
     ok("reminder switch saved", data().set.weekly === !before)
+    // 가계부를 켜 둔 채 뒤에서 자동화가 돌아도, 돌아오거나 알림 기록을 열면 방금 것이 보여야 합니다
+    const behind = (raw) => { const d = data(); d.log.unshift({ ts: Date.now(), raw, r: "빈 입력: 시험" }); fs.writeFileSync(path.join(dir, "gagyebu-data", "data.json"), JSON.stringify(d)) }
+    const shown = (raw) => page.waitForFunction((r) => D.log[0] && D.log[0].raw === r, raw, { timeout: 3000 }).then(() => true, () => false)
+    behind("뒤에서 온 알림 1")
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+    ok("coming back to the app reloads data", await shown("뒤에서 온 알림 1"))
+    behind("뒤에서 온 알림 2")
     await page.click('[data-act="log"]'); await sheetOpen()
+    ok("opening the log reloads data", (await shown("뒤에서 온 알림 2")) && /뒤에서 온 알림 2/.test(await page.locator("#sheet").textContent()))
     ok("notice log listed", (await page.locator(".logi").count()) > 5)
     await page.click('[data-act="copylog"]')
     await page.waitForFunction(() => document.getElementById("toast").textContent === "복사했어요")

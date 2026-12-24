@@ -213,6 +213,8 @@ window.__q = []; window.__waiting = false;
 window.__pump = function(){ if (window.__q.length) completion(window.__q.shift()); else window.__waiting = true; };
 function send(msg){ var s = JSON.stringify(msg); if (window.__waiting){ window.__waiting = false; completion(s); } else window.__q.push(s); }
 window.__setData = function(d){ grabEdit(); grabPay(); D = d; if (d.toast) toast(d.toast); render(); return 1; };
+// 다른 앱에 갔다 돌아오면(그 사이 알림으로 내역이 적혔을 수 있으니) 최신 내용으로 다시 그립니다.
+document.addEventListener("visibilitychange", function(){ if (!document.hidden) send({ type: "refresh" }); });
 
 // ---------- 도구 ----------
 var DAY = 86400000, WD = ["일","월","화","수","목","금","토"];
@@ -786,7 +788,7 @@ var ACT = {
   delcat: function(d){ var sh = S.sheet; sh.n = $("c-n").value; send({ type: "delcat", n: d.v, biz: sh.biz, io: sh.io }); },
   rules: function(){ openSheet({ type: "rules" }); },
   delrule: function(d){ send({ type: "delrule", k: d.v, biz: d.biz === "1" }); },
-  log: function(){ openSheet({ type: "log" }); },
+  log: function(){ openSheet({ type: "log" }); send({ type: "refresh" }); },
   copylog: function(){ send({ type: "copy", text: D.log.map(function(l){ return "[" + l.r + "]\n" + l.raw; }).join("\n\n") }); },
   help: function(){ openSheet({ type: "help" }); },
   restore: function(){ openSheet({ type: "restore" }); },
