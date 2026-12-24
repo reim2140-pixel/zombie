@@ -1082,6 +1082,11 @@ async function main() {
   if (config.runsInApp) return runApp({})
 
   const data = await Store.load()
+  // 단축어가 내용 없이 실행한 경우도 기록에 남겨, 연결이 어디서 막혔는지 알 수 있게 합니다.
+  const EMPTY = "빈 입력: 단축어가 알림 내용을 넘기지 않았어요"
+  if (!(data.log[0] && data.log[0].r === EMPTY && now - data.log[0].ts < MIN)) {
+    data.log.unshift({ ts: now, raw: "", r: EMPTY }); data.log.length = Math.min(data.log.length, 40); Store.save(data)
+  }
   const today = spendOnDay(data, dayKey(now))
   Script.setShortcutOutput("오늘 지출 " + won(sumAmt(today)) + "원 (" + today.length + "건)")
 }

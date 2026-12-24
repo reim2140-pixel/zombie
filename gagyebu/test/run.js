@@ -248,6 +248,12 @@ async function main() {
   eq("dictionary param", env.output, "SHEET 기록: GS25 역삼점 2,000원 (식비)")
   env = await run({ dir })
   eq("plain run", /^오늘 지출 [\d,]+원 \(\d+건\)$/.test(env.output), true)
+  // 내용 없이 실행되면 알림 기록에 '빈 입력'이 남습니다 (연달아 와도 한 번만)
+  const logOf = () => JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log
+  const emptyLen = logOf().length
+  eq("empty run is logged", [/^빈 입력/.test(logOf()[0].r), logOf()[0].raw], [true, ""])
+  await run({ dir })
+  eq("empty runs are not logged twice in a row", logOf().length, emptyLen)
   // 예전 1.0 의 '앱을 열 때 잔소리' 자동화가 남아 있어도 아무 일도 안 생깁니다
   const logLen = JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length
   env = await run({ dir, args: { plainTexts: ["nagcheck 배달의민족"] } })
