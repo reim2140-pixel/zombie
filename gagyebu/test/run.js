@@ -35,6 +35,11 @@ async function main() {
   eq("kpay2 detail", P("카카오페이\n쿠팡에서 32,900원 결제 완료"), ["pay", 32900, "쿠팡", "카카오페이"])
   eq("biz out", P("출금 1,850,000원\n개인사업자통장(5678) → 1688구매대행"), ["out", 1850000, "1688구매대행", "카카오뱅크"])
   eq("biz in", P("입금 3,420,000원\n쿠팡 → 개인사업자통장(5678)\n잔액 5,000,000원"), ["in", 3420000, "쿠팡", "카카오뱅크"])
+  // 겉보기엔 같지만 자모가 풀려서(NFD) 오거나, 안 보이는 글자·특수 공백이 섞여 와도 똑같이 읽어야 합니다
+  const KB_OUT = "출금 10,000원\n개인사업자통장(5678) → 김하늘"
+  eq("decomposed hangul", P(KB_OUT.normalize("NFD")), ["out", 10000, "김하늘", "카카오뱅크"])
+  eq("invisible chars and odd spaces", P("\uFEFF출\u200B금\u00A010,000원\n개인사업자통장(5678)\u2009→\u3000김하늘"), ["out", 10000, "김하늘", "카카오뱅크"])
+  eq("tidy keeps normal text", api.tidy(" 출금 10,000원\r\n가게 "), "출금 10,000원\n가게")
   eq("ad", P("(광고) 지금 결제하면 5,000원 캐시백"), ["x", "거래 알림 아님"])
   eq("otp", P("인증번호 [123456] 을 입력해 주세요"), ["x", "거래 알림 아님"])
   eq("no amount", P("카드 결제가 승인되었습니다"), ["x", "금액 없음"])
@@ -130,6 +135,19 @@ async function main() {
   api.ingest(m, "결제 취소 50,000원\n개인사업자통장(5678) → 잘못보낸돈", tb + 300000)
   eq("cancelled not counted", [!!r.tx.cx, api.bizMoney(m).now], [true, 31250000])
   eq("viewState money", api.viewState(m).money.now, 31250000)
+
+  // ----- 못 읽고 넘긴 알림을 고친 규칙으로 다시 읽기 -----
+  const z = api.defaultData()
+  await api.handleUI(z, { type: "addacct", k: "5678", biz: true })
+  await api.handleUI(z, { type: "bizstart", start: "30,000,000", ts: tb })
+  api.ingest(z, "입금 10,000원\n김하늘(하늘상회) → 입출금통장(1234)", tb + 60000)
+  z.log.unshift({ ts: tb + 61000, raw: (KB_OUT + "\n" + KB_OUT).normalize("NFD"), r: "무시: 거래 단어 없음" })   // 예전 버전이 놓친 알림
+  z.log.unshift({ ts: tb + 62000, raw: "(광고) 5,000원 캐시백 결제", r: "무시: 거래 알림 아님" })
+  r = api.ingest(z, KB_OUT.normalize("NFD"), tb + 120000)
+  eq("decomposed alert recorded", [r.msg, z.log[0].fix, z.log[0].raw], ["[사업] 기록: 김하늘 10,000원 (미분류)", 1, KB_OUT])
+  eq("reread recovers the missed one", [api.reread(z), api.bizMoney(z).now], [1, 29980000])
+  eq("reread keeps its place and time", [z.log.map((l) => l.r.slice(0, 9)), z.tx.filter((t) => t.biz).map((t) => t.ts - tb).sort((x, y) => x - y)], [["[사업] 기록: ", "무시: 거래 알림", "다시 읽음 · [", "입금 기록: 김하"], [61000, 120000]])
+  eq("reread only once", [api.reread(z), z.tx.length], [0, 3])
 
   // ----- 사업 계좌 끝자리를 잘못 등록했다가 바로잡기 (숫자는 가짜) -----
   const w = api.defaultData()
@@ -258,6 +276,9 @@ async function main() {
   eq("widget set", !!env.widget && env.widget.children.length > 3, true)
   env = await run({ dir, args: { shortcutParameter: { title: "출금 2,000원", body: "체크카드(1234) | GS25 역삼점" } } })
   eq("dictionary param", env.output, "SHEET 기록: GS25 역삼점 2,000원 (식비)")
+  // 단축어가 같은 글을 두 군데(Texts, Parameter)로 넘겨도 한 번만 읽습니다
+  env = await run({ dir, args: { plainTexts: ["출금 3,300원\n입출금통장(1234) → 박나래"], shortcutParameter: "출금 3,300원\n입출금통장(1234) → 박나래" } })
+  eq("same text passed twice is read once", [/^SHEET 기록: 박나래 3,300원/.test(env.output), JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log[0].raw], [true, "출금 3,300원\n입출금통장(1234) → 박나래"])
   env = await run({ dir })
   eq("plain run", /^오늘 지출 [\d,]+원 \(\d+건\)$/.test(env.output), true)
   // 내용 없이 실행되면 알림 기록에 '빈 입력'이 남습니다 (연달아 와도 한 번만)

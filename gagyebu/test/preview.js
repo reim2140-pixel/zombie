@@ -283,6 +283,24 @@ async function main() {
     await page.click('[data-act="log"]'); await sheetOpen()
     ok("opening the log reloads data", (await shown("뒤에서 온 알림 2")) && /뒤에서 온 알림 2/.test(await page.locator("#sheet").textContent()))
     ok("notice log listed", (await page.locator(".logi").count()) > 5)
+    // 시트는 아래로 쓸어내리면 닫히고, 살짝만 내렸다 놓으면 제자리로 돌아옵니다. ✕ 로도 닫힙니다.
+    const cdp = await ctx.newCDPSession(page)
+    const swipe = async (from, to) => {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 196, y: from }] })
+      for (let i = 1; i <= 8; i++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 196, y: from + ((to - from) * i) / 8 }] }); await page.waitForTimeout(16) }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    }
+    const top = async () => Math.round((await page.locator("#sheet").boundingBox()).y)
+    await page.waitForTimeout(600)
+    const top0 = await top()
+    await swipe(top0 + 30, top0 + 60); await page.waitForTimeout(700)
+    ok("small pull snaps back", (await page.locator("#sheet.on").count()) === 1 && (await top()) === top0, [top0, await top()])
+    await swipe(top0 + 30, top0 + 330); await sheetClosed()
+    ok("swipe down closes the sheet", true)
+    await page.click('[data-act="log"]'); await sheetOpen(); await page.waitForTimeout(500)
+    await page.click('#sheet [data-act="close"]'); await sheetClosed()
+    ok("close button closes the sheet", true)
+    await page.click('[data-act="log"]'); await sheetOpen(); await page.waitForTimeout(500)
     await page.click('[data-act="copylog"]')
     await page.waitForFunction(() => document.getElementById("toast").textContent === "복사했어요")
     await page.click("#dim", { position: { x: 20, y: 20 } }); await sheetClosed()

@@ -193,6 +193,13 @@ const RE_ACCT = /(입출금통장|입출금계좌|모임통장|개인사업자�
 const RE_AMT = /([\d,]*\d)\s*원/g
 const RE_BALNUM = /(?:거래\s*후\s*잔액|잔여\s*잔액|잔액)\s*[:：]?\s*(-?[\d,]*\d)\s*원?/
 
+// 알림 글자를 읽기 전에 정리합니다. 겉보기엔 같아도 자모가 풀린 한글(NFD), 보이지 않는 글자, 특수 공백이 섞여 오면
+// '출금' 같은 단어를 못 알아보기 때문입니다.
+function tidy(raw) {
+  let s = String(raw === undefined || raw === null ? "" : raw)
+  try { s = s.normalize("NFC") } catch (e) {}
+  return s.replace(/\r/g, "").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g, "").replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ").trim()
+}
 function detectKind(text) {
   const t = text.replace(/입출금|출금\s*가능\s*금액/g, "")
   if (/취소|환불/.test(t)) return "cancel"
@@ -256,7 +263,7 @@ function extractMerchant(text, kind) {
   return stripNoise(text)
 }
 function parseNotice(raw) {
-  const text = String(raw || "").replace(/\r/g, "").replace(/[ \t]+/g, " ").trim()
+  const text = tidy(raw).replace(/[ \t]+/g, " ").trim()
   if (!text) return { ok: false, why: "빈 알림" }
   if (RE_SKIP.test(text)) return { ok: false, why: "거래 알림 아님" }
   const kind = detectKind(text)
@@ -277,11 +284,12 @@ function parseNotice(raw) {
 
 // 알림 한 건을 가계부에 반영합니다.
 function ingest(data, raw, now) {
-  const text = String(raw || "").replace(/\r/g, "").trim()
+  const text = tidy(raw)
+  const fixed = text !== String(raw || "").replace(/\r/g, "").trim()
   const res = { msg: "", tx: null, ask: false }
-  const logit = (r) => { data.log.unshift({ ts: now, raw: text.slice(0, 300), r }); data.log.length = Math.min(data.log.length, 40); res.msg = r; return res }
+  const logit = (r) => { const l = { ts: now, raw: text.slice(0, 300), r }; if (fixed) l.fix = 1; data.log.unshift(l); data.log.length = Math.min(data.log.length, 40); res.msg = r; return res }
   if (!text) return logit("무시: 빈 알림")
-  if (data.log.some((l) => l.raw === text.slice(0, 300) && now - l.ts < MIN && !/^무시/.test(l.r))) return logit("무시: 같은 알림 중복")
+  if (data.log.some((l) => l.raw === text.slice(0, 300) && Math.abs(now - l.ts) < MIN && !/^무시/.test(l.r))) return logit("무시: 같은 알림 중복")
   const p = parseNotice(text)
   if (!p.ok) return logit("무시: " + p.why)
 
@@ -333,6 +341,21 @@ function ingest(data, raw, now) {
   res.tx = t
   res.ask = !t.cat
   return logit(tag + "기록: " + t.m + " " + won(t.amt) + "원 (" + (t.cat || "미분류") + ")")
+}
+
+// 예전에 못 읽고 넘긴 알림을 지금 규칙으로 다시 읽어 봅니다. (읽는 법을 고친 뒤 업데이트하면 놓친 내역이 채워집니다)
+function reread(data) {
+  let n = 0
+  for (let i = data.log.length - 1; i >= 0; i--) {
+    const l = data.log[i]
+    if (!/^무시: (거래 단어 없음|금액 없음|거래 알림 아님)/.test(l.r) || !l.raw || !parseNotice(l.raw).ok) continue
+    data.log.splice(i, 1)
+    const r = ingest(data, l.raw, l.ts)
+    const fresh = data.log.shift()
+    if (fresh) { fresh.r = (r.tx ? "다시 읽음 · " : "") + fresh.r; data.log.splice(i, 0, fresh) }
+    if (r.tx) n++
+  }
+  return n
 }
 
 // ---------- 고정 지출 (매달 같은 곳에서 나가는 돈) ----------
@@ -1002,6 +1025,8 @@ async function handleUI(data, msg) {
 async function runApp(extra) {
   let data = await Store.load()
   if (extra && extra.sheet) await clearAsk(extra.sheet)
+  const again = reread(data)
+  if (again) { Store.save(data); extra = Object.assign({}, extra); if (!extra.toast) extra.toast = "놓친 알림 " + again + "건을 다시 읽어 적었어요" }
   const wv = new WebView()
   await wv.loadHTML(UI_HTML.replace("/*__DATA__*/null", () => safeJSON(viewState(data, extra))))
   let open = true
@@ -1031,7 +1056,8 @@ function inputText() {
   if (typeof sp === "string" || typeof sp === "number") parts.push(String(sp))
   else if (Array.isArray(sp)) for (const s of sp) parts.push(typeof s === "string" ? s : JSON.stringify(s))
   else if (sp && typeof sp === "object") for (const k of Object.keys(sp)) parts.push(String(sp[k]))
-  return parts.join("\n").trim()
+  const seen = {}
+  return parts.map((x) => x.trim()).filter((x) => x && !seen[x] && (seen[x] = 1)).join("\n").trim()
 }
 async function main() {
   Store.init()
@@ -1241,7 +1267,10 @@ const UI_HTML = [
   "#peek.on{opacity:1;transform:none;transition:transform .5s cubic-bezier(.2,.85,.25,1) .32s,opacity .2s .32s}",
   "#sheet{position:fixed;left:0;right:0;bottom:var(--kb);z-index:22;max-height:calc(90% - var(--kb));overflow-y:auto;-webkit-overflow-scrolling:touch;padding:10px 20px calc(18px + env(safe-area-inset-bottom));border-radius:30px 30px 0 0;background:var(--sheet);box-shadow:var(--shadow);display:flex;flex-direction:column;transform:translateY(105%);visibility:hidden;transition:transform .45s cubic-bezier(.2,.85,.25,1),visibility 0s .45s}",
   "#sheet.on{transform:none;visibility:visible;transition:transform .45s cubic-bezier(.2,.85,.25,1)}",
+  "#sheet{overscroll-behavior:none}",
   "#sheet>*{flex:none}",
+  ".sx{position:absolute;top:8px;right:10px;background:var(--raise)}",
+  ".logi i{font-style:normal;color:var(--sub)}",
   "#sheet .fld,#sheet .seg.sm,#sheet .b{background-color:var(--raise)}#sheet .b.p{background:var(--btn)}",
   ".grab{align-self:center;width:44px;height:5px;border-radius:3px;background:var(--holo)}",
   ".bubble{align-self:center;margin-top:14px;padding:8px 16px;border-radius:17px;background:var(--raise);font-size:14px;font-weight:800;text-align:center}",
@@ -1277,7 +1306,7 @@ const UI_HTML = [
   ".dots .cd{display:block;width:20px;height:20px;border-radius:50%}",
   ".logi{padding:10px 0;border-bottom:1px solid var(--track);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all}",
   ".logi b{display:block;font-size:13px}.logi span{color:var(--sub)}",
-  "ol.steps{margin:8px 0 0;padding-left:20px;font-size:14px;line-height:1.65}",
+  "ol.steps{margin:8px 0 0;padding-left:20px;font-size:14px;line-height:1.65}ol.steps li span{color:var(--sub);font-size:12.5px}",
   "ol.steps li{margin-bottom:6px}",
   "/* 탭 */",
   "#dock{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));z-index:10;width:288px;height:60px;margin-left:-144px;padding:0 8px;border-radius:30px;background:var(--dock);display:flex;align-items:center;justify-content:space-between;box-shadow:0 14px 34px rgba(0,0,0,.32)}",
@@ -1765,7 +1794,7 @@ const UI_HTML = [
   "  if ($(\"items\")) f.items = readItems();",
   "}",
   "function simpleSheet(sh){",
-  "  var h = grab, t = sh.type;",
+  "  var h = grab + '<button class=\"x sx\" data-act=\"close\" aria-label=\"닫기\">' + svg(XP, \"currentColor\", 18, 2) + '</button>', t = sh.type;",
   "  if (t === \"start\" || t === \"sync\") {",
   "    h += '<div class=\"stitle\">' + (t === \"start\" ? \"사업 자금 시작 금액\" : \"실제 잔액과 맞추기\") + '</div><div class=\"note\" style=\"margin-top:6px\">' + (t === \"start\" ? \"지금 사업 통장에 있는 돈을 적어주세요. 여기서부터 늘고 줄어드는 걸 보여줘요.\" : \"지금 사업 통장에 실제로 있는 돈을 적어주세요. 차이만큼 ‘잔액 맞춤’으로 기록해요.\") + '</div>' +",
   "      '<input class=\"fld num money\" id=\"s-amt\" inputmode=\"numeric\" placeholder=\"0\" aria-label=\"금액\" value=\"' + (t === \"sync\" ? won(D.money.now) : D.money.start ? won(D.money.start) : \"\") + '\" style=\"font-size:20px;height:56px;margin-top:14px\"><div class=\"btns\" style=\"margin-top:14px\"><button class=\"b big p\" data-act=\"' + (t === \"start\" ? \"dostart\" : \"dosync\") + '\">' + (t === \"start\" ? \"이 금액에서 시작\" : \"맞추기\") + '</button></div>';",
@@ -1783,21 +1812,21 @@ const UI_HTML = [
   "      (rows.length ? rows.map(function(r){ return '<div><b>' + esc(r[3]) + '</b><span>' + (r[2] ? \"사업 · \" : \"\") + esc(r[1] === D.exclude ? \"제외\" : r[1]) + '</span><button class=\"x\" aria-label=\"' + esc(r[3]) + ' 지우기\" data-act=\"delrule\" data-v=\"' + esc(r[0]) + '\" data-biz=\"' + r[2] + '\">' + svg(XP, \"currentColor\", 18, 2) + '</button></div>'; }).join(\"\") : '<div><span>아직 배운 가게가 없어요</span></div>') + '</div>';",
   "  } else if (t === \"log\") {",
   "    h += '<div class=\"stitle\">알림 기록</div><div class=\"note\" style=\"margin-top:6px\">최근에 받은 알림과 처리 결과예요. 잘못 읽힌 알림이 있으면 복사해서 보여주세요. (보내기 전에 잔액 같은 숫자는 지워도 돼요)</div><div class=\"btns\" style=\"margin-top:10px\"><button class=\"b\" data-act=\"copylog\">기록 복사</button></div>' +",
-  "      (D.log.length ? D.log.map(function(l){ return '<div class=\"logi\"><b>' + esc(l.r) + '</b><span>' + md(l.ts) + \" \" + hhmm(l.ts) + '</span>\\n' + esc(l.raw) + '</div>'; }).join(\"\") : '<div class=\"empty\">아직 받은 알림이 없어요</div>');",
+  "      (D.log.length ? D.log.map(function(l){ return '<div class=\"logi\"><b>' + esc(l.r) + '</b><span>' + md(l.ts) + \" \" + hhmm(l.ts) + (l.fix ? \" · 글자 정리함\" : \"\") + '</span>\\n' + esc(l.raw) + (/^무시: (거래 단어|금액) 없음/.test(l.r) ? '\\n<i>글자 코드 ' + codes(l.raw) + '</i>' : \"\") + '</div>'; }).join(\"\") : '<div class=\"empty\">아직 받은 알림이 없어요</div>');",
   "  } else if (t === \"restore\") {",
   "    h += '<div class=\"stitle\">되돌리기</div><div class=\"note\" style=\"margin-top:6px\">자동으로 남겨둔 날짜를 고르면 그날 상태로 돌아가요. 되돌리기 직전 상태도 따로 보관해요.</div><div class=\"list2\" style=\"margin-top:8px\">' +",
   "      (D.snaps.length ? D.snaps.map(function(d){ return '<div><b>' + esc(d) + '</b><button class=\"b\" style=\"flex:none;height:38px\" data-act=\"snap\" data-v=\"' + esc(d) + '\">' + (sh.sure === d ? \"한 번 더 누르기\" : \"이 날로\") + '</button></div>'; }).join(\"\") : '<div><span>아직 남겨둔 날짜가 없어요</span></div>') + '</div>' +",
   "      '<label class=\"lab\" for=\"r-text\" style=\"margin-top:14px\">복사해 둔 백업 붙여넣기</label><textarea class=\"fld\" id=\"r-text\" style=\"margin-top:6px\" placeholder=\"‘백업 내용 복사’로 복사한 글을 여기에 붙여넣어요\"></textarea><div class=\"btns\" style=\"margin-top:10px\"><button class=\"b big p\" data-act=\"dorestore\">붙여넣은 내용으로 되돌리기</button></div>';",
   "  } else if (t === \"help\") {",
-  "    h += '<div class=\"stitle\">단축어 연결 방법</div><div class=\"note\" style=\"margin-top:6px\">은행·카드 앱 알림이 오면 가계부가 자동으로 적히게 하는 설정이에요. 알림을 보내는 앱마다 하나씩 만들어요.</div>' +",
+  "    h += '<div class=\"stitle\">단축어 연결 방법</div><div class=\"note\" style=\"margin-top:6px\">은행·카드 앱 알림이 오면 가계부가 자동으로 적히게 하는 설정이에요. 아이폰에 원래 있는 <b>단축어</b> 앱에서 해요. (화면 이름은 아이폰 버전에 따라 조금 달라요)</div>' +",
   "      '<div class=\"q\"><b>1단계 · 자동으로 적기</b><span>이것만 해도 돼요</span></div><ol class=\"steps\">' +",
-  "      '<li><b>단축어</b> 앱 → 아래 <b>자동화</b> → 오른쪽 위 <b>+</b></li><li>목록에서 <b>알림</b>(앱에서 알림을 수신할 때) → 앱을 고르고 → <b>즉시 실행</b> → 다음</li>' +",
-  "      '<li><b>새로운 빈 자동화</b> → 동작 검색에 <b>Scriptable</b> → <b>Run Script</b></li><li>파란 글씨 Script 를 눌러 <b>가계부</b> 선택</li>' +",
-  "      '<li>동작을 펼쳐서 <b>Texts</b> 칸에 <b>단축어 입력</b>(알림 내용)을 넣고, <b>Run In App</b> 은 꺼 둔 채로 <b>완료</b></li></ol>' +",
+  "      '<li><b>단축어</b> 앱에서 <b>+</b> 로 새로 만들고, 검색 칸 아래 <b>자동화</b> → <b>알림</b>(앱에서 알림을 수신할 때)</li><li>알림을 보내는 앱을 골라요. <b>+</b> 로 은행·카드 앱을 여러 개 넣어도 돼요</li>' +",
+  "      '<li>검색에 <b>Scriptable</b> → <b>Run Script</b> → 흐린 글씨 Script 를 눌러 <b>가계부</b></li><li>옆의 동그란 화살표로 펼쳐서 <b>Input Type</b> 을 <b>Text</b> 로 → <b>새로운 항목 추가</b> → 키보드 위의 <b>단축어 입력</b></li>' +",
+  "      '<li><b>실행 시 보기</b>, <b>실행 시 열기</b>는 둘 다 꺼요 <span>(예전 화면에서는 Texts 칸에 단축어 입력, Run In App 끔)</span></li></ol>' +",
   "      '<div class=\"q\"><b>2단계 · 결제하자마자 시트 띄우기</b><span>나중에 추가</span></div><ol class=\"steps\" start=\"6\">' +",
-  "      '<li>만든 자동화를 열고 동작 추가: <b>만약</b> → 조건 <b>포함</b> → <b>SHEET</b></li><li><b>Run Script</b> 를 하나 더: Script 가계부, Texts 에 <b>sheet</b> 라고 직접 적고, <b>Run In App</b> 을 켜요</li>' +",
-  "      '<li>이 동작을 꾹 눌러 <b>만약 바로 아래</b>로 끌어다 놓고 <b>완료</b></li></ol>' +",
-  "      '<div class=\"note\" style=\"margin-top:8px\">1단계만 해도 결제 몇 초 뒤 알림이 오고, 누르면 시트가 열려요. 2단계까지 하면 결제 직후 가계부가 열리면서 시트가 바로 올라와요. 잘 안 읽히면 설정의 알림 기록을 확인해 주세요.</div>';",
+  "      '<li>같은 단축어에 동작 추가: <b>만약</b> → 조건 <b>포함</b> → <b>SHEET</b></li><li><b>Run Script</b> 를 하나 더: 가계부, Input Type Text 에 <b>sheet</b> 라고 직접 적고, <b>실행 시 열기</b>를 켜요</li>' +",
+  "      '<li>이 동작을 꾹 눌러 <b>만약 바로 아래</b>로 끌어다 놓아요</li></ol>' +",
+  "      '<div class=\"note\" style=\"margin-top:8px\">1단계만 해도 결제 몇 초 뒤 알림이 오고, 누르면 시트가 열려요. 화면에 알림이 뜨지 않는 지출은 자동으로 적을 수 없어요. 잘 안 읽히면 설정의 알림 기록을 확인해 주세요.</div>';",
   "  }",
   "  return h;",
   "}",
@@ -1815,6 +1844,7 @@ const UI_HTML = [
   "  pk.style.bottom = (kb + el.offsetHeight - 24) + \"px\";",
   "  pk.style.visibility = kb > 0 || el.offsetHeight > window.innerHeight * .72 ? \"hidden\" : \"visible\";",
   "}",
+  "function codes(x){ var o = [], i; x = String(x || \"\"); for (i = 0; i < x.length && i < 10; i++) o.push(x.charCodeAt(i).toString(16)); return o.join(\" \"); }",
   "function openSheet(sh){ grabEdit(); S.sheet = sh; $(\"sheet\").scrollTop = 0; renderSheet(); }",
   "function closeSheet(){ if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); S.sheet = null; renderSheet(); }",
   "function openEdit(id){",
@@ -1921,6 +1951,34 @@ const UI_HTML = [
   "  if (!el || el.disabled) return;",
   "  var f = ACT[el.dataset.act]; if (f) f(el.dataset, el);",
   "});",
+  "// 시트를 손가락으로 아래로 쓸어내리면 닫힙니다. (글자 칸 위에서 시작했거나, 시트 안을 아래로 읽어 내려간 상태에서는 평소처럼 움직여요)",
+  "(function(){",
+  "  var el = $(\"sheet\"), x0 = 0, y0 = 0, dy = 0, t0 = 0, armed = false, drag = false;",
+  "  function follow(v){ var pk = $(\"peek\"); el.style.transform = v === null ? \"\" : \"translateY(\" + v + \"px)\"; el.style.transition = v === null ? \"\" : \"none\"; $(\"dim\").style.opacity = v === null ? \"\" : String(Math.max(.15, 1 - v / (el.offsetHeight || 1))); pk.style.transition = v === null ? \"\" : \"none\"; pk.style.transform = v === null ? \"\" : \"translateY(\" + v + \"px)\"; }",
+  "  el.addEventListener(\"touchstart\", function(e){",
+  "    var tg = e.target;",
+  "    armed = !!S.sheet && e.touches.length === 1 && el.scrollTop <= 0 && !(tg.closest && tg.closest(\"input,textarea,select\"));",
+  "    drag = false; dy = 0; t0 = Date.now(); if (armed) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }",
+  "  }, { passive: true });",
+  "  el.addEventListener(\"touchmove\", function(e){",
+  "    if (!armed) return;",
+  "    var x = e.touches[0].clientX - x0, y = e.touches[0].clientY - y0;",
+  "    if (!drag) {",
+  "      if (y < -6 || Math.abs(x) > Math.max(8, Math.abs(y))) { armed = false; return; }",
+  "      if (y < 6) return;",
+  "      drag = true;",
+  "    }",
+  "    dy = Math.max(0, y); follow(dy);",
+  "    if (e.cancelable) e.preventDefault();",
+  "  }, { passive: false });",
+  "  function end(){",
+  "    if (!drag) { armed = false; return; }",
+  "    var far = dy > Math.min(120, el.offsetHeight * .25), fast = dy > 36 && dy / Math.max(1, Date.now() - t0) > .5;",
+  "    armed = drag = false; follow(null);",
+  "    if (far || fast) ACT.close();",
+  "  }",
+  "  el.addEventListener(\"touchend\", end); el.addEventListener(\"touchcancel\", end);",
+  "})();",
   "document.addEventListener(\"input\", function(e){",
   "  var el = e.target;",
   "  if (el.classList && el.classList.contains(\"money\")) { var n = num(el.value); el.value = n ? won(n) : \"\"; }",
@@ -1967,7 +2025,7 @@ const EYE_PNG = {
 
 // ---------- 시작 ----------
 if (typeof __GAGYEBU_TEST__ !== "undefined") {
-  module.exports = { bizMoney, parseNotice, ingest, categorize, categorizeBiz, learn, learnTx, recurring, insight, maenunLines, setAcctBiz, scheduleReminders, notifyTx, buildWidget, defaultData, migrate, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, isOut, isIn, needsCat, uncategorized, EXCLUDE, UNKNOWN, BUY }
+  module.exports = { bizMoney, parseNotice, ingest, reread, tidy, categorize, categorizeBiz, learn, learnTx, recurring, insight, maenunLines, setAcctBiz, scheduleReminders, notifyTx, buildWidget, defaultData, migrate, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, isOut, isIn, needsCat, uncategorized, EXCLUDE, UNKNOWN, BUY }
 } else {
   try { await main() } catch (e) {
     try { Script.setShortcutOutput("오류: " + (e && e.message ? e.message : e)) } catch (e2) {}

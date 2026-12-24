@@ -190,6 +190,13 @@ const RE_ACCT = /(입출금통장|입출금계좌|모임통장|개인사업자�
 const RE_AMT = /([\d,]*\d)\s*원/g
 const RE_BALNUM = /(?:거래\s*후\s*잔액|잔여\s*잔액|잔액)\s*[:：]?\s*(-?[\d,]*\d)\s*원?/
 
+// 알림 글자를 읽기 전에 정리합니다. 겉보기엔 같아도 자모가 풀린 한글(NFD), 보이지 않는 글자, 특수 공백이 섞여 오면
+// '출금' 같은 단어를 못 알아보기 때문입니다.
+function tidy(raw) {
+  let s = String(raw === undefined || raw === null ? "" : raw)
+  try { s = s.normalize("NFC") } catch (e) {}
+  return s.replace(/\r/g, "").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g, "").replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ").trim()
+}
 function detectKind(text) {
   const t = text.replace(/입출금|출금\s*가능\s*금액/g, "")
   if (/취소|환불/.test(t)) return "cancel"
@@ -253,7 +260,7 @@ function extractMerchant(text, kind) {
   return stripNoise(text)
 }
 function parseNotice(raw) {
-  const text = String(raw || "").replace(/\r/g, "").replace(/[ \t]+/g, " ").trim()
+  const text = tidy(raw).replace(/[ \t]+/g, " ").trim()
   if (!text) return { ok: false, why: "빈 알림" }
   if (RE_SKIP.test(text)) return { ok: false, why: "거래 알림 아님" }
   const kind = detectKind(text)
@@ -274,11 +281,12 @@ function parseNotice(raw) {
 
 // 알림 한 건을 가계부에 반영합니다.
 function ingest(data, raw, now) {
-  const text = String(raw || "").replace(/\r/g, "").trim()
+  const text = tidy(raw)
+  const fixed = text !== String(raw || "").replace(/\r/g, "").trim()
   const res = { msg: "", tx: null, ask: false }
-  const logit = (r) => { data.log.unshift({ ts: now, raw: text.slice(0, 300), r }); data.log.length = Math.min(data.log.length, 40); res.msg = r; return res }
+  const logit = (r) => { const l = { ts: now, raw: text.slice(0, 300), r }; if (fixed) l.fix = 1; data.log.unshift(l); data.log.length = Math.min(data.log.length, 40); res.msg = r; return res }
   if (!text) return logit("무시: 빈 알림")
-  if (data.log.some((l) => l.raw === text.slice(0, 300) && now - l.ts < MIN && !/^무시/.test(l.r))) return logit("무시: 같은 알림 중복")
+  if (data.log.some((l) => l.raw === text.slice(0, 300) && Math.abs(now - l.ts) < MIN && !/^무시/.test(l.r))) return logit("무시: 같은 알림 중복")
   const p = parseNotice(text)
   if (!p.ok) return logit("무시: " + p.why)
 
@@ -330,6 +338,21 @@ function ingest(data, raw, now) {
   res.tx = t
   res.ask = !t.cat
   return logit(tag + "기록: " + t.m + " " + won(t.amt) + "원 (" + (t.cat || "미분류") + ")")
+}
+
+// 예전에 못 읽고 넘긴 알림을 지금 규칙으로 다시 읽어 봅니다. (읽는 법을 고친 뒤 업데이트하면 놓친 내역이 채워집니다)
+function reread(data) {
+  let n = 0
+  for (let i = data.log.length - 1; i >= 0; i--) {
+    const l = data.log[i]
+    if (!/^무시: (거래 단어 없음|금액 없음|거래 알림 아님)/.test(l.r) || !l.raw || !parseNotice(l.raw).ok) continue
+    data.log.splice(i, 1)
+    const r = ingest(data, l.raw, l.ts)
+    const fresh = data.log.shift()
+    if (fresh) { fresh.r = (r.tx ? "다시 읽음 · " : "") + fresh.r; data.log.splice(i, 0, fresh) }
+    if (r.tx) n++
+  }
+  return n
 }
 
 // ---------- 고정 지출 (매달 같은 곳에서 나가는 돈) ----------
@@ -999,6 +1022,8 @@ async function handleUI(data, msg) {
 async function runApp(extra) {
   let data = await Store.load()
   if (extra && extra.sheet) await clearAsk(extra.sheet)
+  const again = reread(data)
+  if (again) { Store.save(data); extra = Object.assign({}, extra); if (!extra.toast) extra.toast = "놓친 알림 " + again + "건을 다시 읽어 적었어요" }
   const wv = new WebView()
   await wv.loadHTML(UI_HTML.replace("/*__DATA__*/null", () => safeJSON(viewState(data, extra))))
   let open = true
@@ -1028,7 +1053,8 @@ function inputText() {
   if (typeof sp === "string" || typeof sp === "number") parts.push(String(sp))
   else if (Array.isArray(sp)) for (const s of sp) parts.push(typeof s === "string" ? s : JSON.stringify(s))
   else if (sp && typeof sp === "object") for (const k of Object.keys(sp)) parts.push(String(sp[k]))
-  return parts.join("\n").trim()
+  const seen = {}
+  return parts.map((x) => x.trim()).filter((x) => x && !seen[x] && (seen[x] = 1)).join("\n").trim()
 }
 async function main() {
   Store.init()
@@ -1090,7 +1116,7 @@ async function main() {
 
 // @@RUN@@ (빌드할 때 이 줄 위에 화면 HTML 과 그림이 들어갑니다)
 if (typeof __GAGYEBU_TEST__ !== "undefined") {
-  module.exports = { bizMoney, parseNotice, ingest, categorize, categorizeBiz, learn, learnTx, recurring, insight, maenunLines, setAcctBiz, scheduleReminders, notifyTx, buildWidget, defaultData, migrate, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, isOut, isIn, needsCat, uncategorized, EXCLUDE, UNKNOWN, BUY }
+  module.exports = { bizMoney, parseNotice, ingest, reread, tidy, categorize, categorizeBiz, learn, learnTx, recurring, insight, maenunLines, setAcctBiz, scheduleReminders, notifyTx, buildWidget, defaultData, migrate, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, isOut, isIn, needsCat, uncategorized, EXCLUDE, UNKNOWN, BUY }
 } else {
   try { await main() } catch (e) {
     try { Script.setShortcutOutput("오류: " + (e && e.message ? e.message : e)) } catch (e2) {}
