@@ -27,16 +27,18 @@ async function seed(dir) {
     [at(8, 20, 0), "출금 45,000원\n체크카드(1234) | 파스타 부오노"],
     [at(7, 14, 0), "체크카드 결제 8,000원\n체크카드(1234) | 온누리약국"],
     [at(6, 19, 0), "카카오페이\n배달의민족에서 21,500원 결제 완료"],
-    [at(5, 11, 0), "[NH카드] 승인 62,000원 일시불 이마트 역삼점"],
+    [at(5, 11, 0), "NH카드1*2*승인 김*늘 62,000원 일시불 12/19 11:00 이마트 역삼점 총누적340,500원"],
     [at(4, 15, 0), "체크카드 결제 17,000원\n체크카드(1234) | 넷플릭스"],
     [at(3, 20, 0), "카카오페이\n쿠팡이츠에서 16,900원 결제 완료"],
     [at(2, 10, 0), "입금 300,000원\n홍길동 → 입출금통장(1234)"],
     [at(2, 12, 0), "체크카드 결제 13,000원\n체크카드(1234) | 한솥도시락"],
     [at(1, 9, 10), "체크카드 결제 1,450원\n체크카드(1234) | 티머니 버스"],
-    [at(1, 18, 0), "[NH카드] 승인 54,900원 일시불 무신사"],
+    [at(3, 16, 0), "NH카드1*2*승인 김*늘 36,000원 03개월 12/21 16:00 하늘가전 총누적376,500원"],
+    [at(1, 18, 0), "NH카드1*2*승인 김*늘 54,900원 일시불 12/23 18:00 무신사 총누적431,400원"],
     [at(1, 21, 0), "카카오페이\n배달의민족에서 23,000원 결제 완료"],
     [at(0, 8, 40), "체크카드 결제 4,500원\n체크카드(1234) | 메가커피 역삼점"],
-    [at(0, 12, 20), "[NH카드] 승인 9,000원 일시불 김밥천국 강남점"],
+    [at(0, 12, 20), "NH카드1*2*승인 김*늘 9,000원 일시불 12/24 12:20 김밥천국 강남점 총누적440,400원"],
+    [at(0, 14, 0), "입금 16,000원\n박나래 → 입출금통장(1234)"],
     [at(0, 13, 5), "출금 32,000원\n체크카드(1234) | 블루밍 플라워"],
     [at(0, 19, 30), "카카오페이\n배달의민족에서 18,500원 결제 완료"],
     // 사업 계좌
@@ -54,7 +56,13 @@ async function seed(dir) {
   if (kim) await api.handleUI(d, { type: "setcat", id: kim.id, cat: "페이백" })
   const tao = d.tx.find((t) => t.amt === 600000 && t.biz)
   if (tao) await api.handleUI(d, { type: "setitems", id: tao.id, items: [{ n: "미니 가습기", q: 200 }] })
-  await api.handleUI(d, { type: "budget", total: 500000, cats: { 식비: 300000, 쇼핑: 50000, 카페: 20000 } })
+  // 정산에 어떤 상품이 팔린 돈인지 적어 두면 상품별 이익이 나옵니다
+  const sale = d.tx.find((t) => t.amt === 3420000 && t.biz)
+  if (sale) await api.handleUI(d, { type: "setitems", id: sale.id, items: [{ n: "미니 가습기", q: 150, a: 2100000 }, { n: "실리콘 주걱", q: 300, a: 1320000 }] })
+  // 나눠 낸 결제: 배달 18,500원 중 절반은 친구가 줌
+  const half = d.tx.filter((t) => t.amt === 18500 && !t.biz)[0]
+  if (half) await api.handleUI(d, { type: "split", id: half.id, back: 9250 })
+  await api.handleUI(d, { type: "budget", total: 1300000, cats: { 식비: 300000, 쇼핑: 50000, 카페: 20000 } })
   d.set.look = 1 // '화면이 잘 보이나요?' 는 이미 답한 것으로 둡니다 (그 질문은 run.js 에서 시험합니다)
   api.Store.save(d)
   return api
@@ -88,7 +96,7 @@ async function main() {
       present() { if (!talk.shownAt) talk.shownAt = Date.now(); return new Promise((res) => { dismiss = res }) }
     }
     // 사진을 찍을 때는 돌아가는 카드를 보기 좋은 각도에서 잠깐 멈춥니다 (실제 앱에서는 계속 돕니다).
-    const freeze = () => page.evaluate(() => document.querySelectorAll(".spin").forEach((e) => { e.style.animation = "none"; e.style.transform = "rotateY(-28deg)" }))
+    const freeze = () => page.evaluate(() => document.querySelectorAll(".hcard,.sweep,.tw,.blink").forEach((e) => { e.style.animation = "none" }))
     const shot = async (name, tall) => {
       await page.waitForFunction(() => { const t = document.getElementById("toast"); return !t || t.className !== "on" })
       if (tall) { const h = await page.evaluate(() => document.getElementById("view").scrollHeight); await page.setViewportSize({ width: VIEW.width, height: Math.max(VIEW.height, Math.min(h, 2600)) }) }
@@ -99,13 +107,14 @@ async function main() {
     }
     const data = () => JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8"))
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-    const clipped = () => page.evaluate(() => [...document.querySelectorAll("#view .ra, #view .hero h1, #view .tiles b, #sheet .ra")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))
+    const clipped = () => page.evaluate(() => [...document.querySelectorAll("#view .ra, #view .hero h1, #view .tiles b, #view .tile b, #view .ua, #view .hcard .c3 b, #view .dc b, #sheet .ra")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))
     const sheetOpen = () => page.waitForSelector("#sheet.on")
     const sheetClosed = () => page.waitForFunction(() => document.getElementById("sheet").className === "")
     const sheetRatio = () => page.evaluate(() => document.getElementById("sheet").offsetHeight / window.innerHeight)
     const tab = (v) => page.click(`#dock [data-v="${v}"]`)
     const today = api.dayKey(Date.now())
-    const sum = (l) => l.reduce((s, t) => s + t.amt, 0)
+    const sum = (l) => l.reduce((s, t) => s + api.net(t), 0)
+    const num = (x) => Number(String(x).replace(/[^\d]/g, ""))
 
     // ===== 1. 앱을 그냥 열었을 때 =====
     const done = run({ dir, realTimers: true, config: { runsInApp: true }, WebView })
@@ -119,27 +128,47 @@ async function main() {
     const spentToday = data().tx.filter((t) => api.isSpend(t) && api.dayKey(t.ts) === today)
     ok("home shows today's total", (await page.textContent(".hero h1")) === api.won(sum(spentToday)) + "원", await page.textContent(".hero h1"))
     ok("theme follows the phone", (await page.getAttribute("html", "data-theme")) === scheme)
-    ok("spinning card and eyes are there", (await page.locator(".card3 .spin").count()) === 1 && (await page.locator("#eyes svg").count()) === 1)
-    ok("budget bar shown", (await page.locator(".bud .bar").count()) === 1)
+    ok("floating cards and eyes are there", (await page.locator(".hcard.front.holo").count()) === 1 && (await page.locator(".hcard.back").count()) === 1 && (await page.locator("#eyes svg").count()) === 1)
+    const pc = api.pace(data(), Date.now())
+    ok("today's allowance and budget left are shown", (await page.locator(".duo").first().locator(".tile b").allTextContents()).join("|") === (pc.left < 0 ? "+" : "") + api.won(Math.abs(pc.left)) + "원|" + (pc.monthLeft < 0 ? "+" : "") + api.won(Math.abs(pc.monthLeft)) + "원", [await page.locator(".duo").first().locator(".tile b").allTextContents(), pc.left, pc.monthLeft])
+    ok("week bars: seven days, today highlighted with its amount", (await page.locator(".wk button").count()) === 7 && (await page.locator(".wk .on em").textContent()) === api.won(sum(spentToday)) && (await page.locator(".wk i.t").count()) === 1, await page.locator(".wk button").count())
+    ok("month chart with forecast", (await page.locator('.chart[data-ch="pace"]').count()) === 1 && (await page.textContent(".fc")).includes("이 속도면 월말에 " + api.won(pc.forecast) + "원"), await page.textContent(".fc"))
+    const cb = await page.locator('.chart[data-ch="pace"]').boundingBox()
+    await page.dispatchEvent('.chart[data-ch="pace"]', "pointerdown", { clientX: cb.x + cb.width * 0.3, clientY: cb.y + 30, bubbles: true, pointerType: "touch" })
+    ok("touching the month chart reads that day", /^\d+일까지 [\d,]+원$/.test(await page.textContent("#paceread")), await page.textContent("#paceread"))
+    await page.dispatchEvent('.chart[data-ch="pace"]', "pointerup", { bubbles: true })
+    ok("month chart goes back to the total", (await page.textContent("#paceread")).startsWith(api.won(pc.used)), await page.textContent("#paceread"))
+    ok("split payment shows my share", (await page.locator("#view .row", { hasText: "배달의민족" }).first().innerText()).includes("친구가 반 냄 · 내 몫 9,250원"))
+    ok("card running total tile", (await page.locator(".tile.mint").innerText()).includes("440,400"), await page.locator(".tile.mint").count())
     const unc = data().tx.filter((t) => !t.biz && api.needsCat(t))
-    ok("uncategorized listed first", (await page.locator(".row .un").count()) === Math.min(5, unc.length) && unc.length > 0, unc.length)
+    ok("uncategorized shown as cards to swipe", (await page.locator(".ucard").count()) === Math.min(8, unc.length) && unc.length > 1, unc.length)
     ok("no horizontal overflow (home)", (await overflow()) <= 0, await overflow())
     ok("no clipped numbers (home)", (await clipped()).length === 0, await clipped())
     await shot("01-home")
     await shot("01-home-full", true)
 
+    // 홈의 카드에서 바로 고르기: 자주 고르는 카테고리 버튼을 누르면 창 없이 분류됩니다
+    const quick = page.locator(".ucard", { hasText: "파스타 부오노" }).locator('[data-act="quick"]').first()
+    const quickCat = await quick.textContent()
+    await quick.click()
+    await page.waitForFunction(() => ![...document.querySelectorAll(".ucard")].some((c) => c.innerText.includes("파스타 부오노")))
+    await page.waitForFunction(() => window.__q.length === 0 && window.__waiting === true)
+    ok("quick category from the home card", data().tx.find((t) => t.m === "파스타 부오노").cat === quickCat && quickCat === "식비", quickCat)
     // 미분류 → 아래에서 시트가 올라오고 → 카테고리 고르기 (화면 → 스크립트 → 저장 → 화면 갱신)
-    await page.locator(".row", { hasText: "블루밍 플라워" }).click()
+    await page.locator(".ucard .uh", { hasText: "블루밍 플라워" }).click()
     await sheetOpen()
     await page.waitForSelector("#peek.on")
-    ok("sheet shows the shop and asks", (await page.textContent("#sheet .sh .rt b")) === "블루밍 플라워" && (await page.locator("#sheet .cc").count()) >= 11)
+    ok("sheet shows the shop and asks with seven favourites and 'more'", (await page.textContent("#sheet .sh .rt b")) === "블루밍 플라워" && (await page.locator("#sheet .cc").count()) === 8 && (await page.locator('#sheet [data-act="morecat"]').count()) === 1, await page.locator("#sheet .cc").count())
+    ok("sheet shows what this payment does to today's allowance", (await page.locator("#sheet .imp .i2 .b2").count()) === 1 && (await page.textContent("#sheet .imp .i1")).includes("오늘"), await page.locator("#sheet .imp").count())
     await page.waitForTimeout(1000)
     ok("maenun peeks over the sheet", await page.evaluate(() => { const p = document.getElementById("peek").getBoundingClientRect(), s = document.getElementById("sheet").getBoundingClientRect(); return p.top < s.top && p.bottom > s.top && p.height > 60 }), await page.evaluate(() => [document.getElementById("peek").getBoundingClientRect().toJSON(), document.getElementById("sheet").getBoundingClientRect().toJSON()]))
-    ok("pick sheet stays in the lower part of the screen", (await sheetRatio()) < 0.5, await sheetRatio())
+    ok("pick sheet leaves room above for the eyes", (await sheetRatio()) < 0.76, await sheetRatio())
     await shot("02-sheet-pick")
+    await page.click('#sheet [data-act="morecat"]')
+    ok("'more' shows every category", (await page.locator("#sheet .cc").count()) >= 12 && (await page.locator('#sheet .cc[data-v="데이트"]').count()) === 1, await page.locator("#sheet .cc").count())
     await page.click('#sheet .cc[data-v="데이트"]')
     await sheetClosed()
-    await page.waitForFunction(() => ![...document.querySelectorAll("#view .row")].some((r) => r.innerText.includes("블루밍 플라워") && r.querySelector(".un")))
+    await page.waitForFunction(() => ![...document.querySelectorAll(".ucard")].some((r) => r.innerText.includes("블루밍 플라워")))
     ok("category saved to file", data().tx.find((t) => t.m === "블루밍 플라워").cat === "데이트")
     ok("rule learned", Object.values(data().rules).includes("데이트"), data().rules)
 
@@ -170,24 +199,51 @@ async function main() {
     await page.waitForFunction(() => !document.getElementById("view").innerText.includes("동네 떡볶이"))
     ok("deleted", !data().tx.some((t) => t.m === "동네 떡볶이"))
 
-    // 내역: 목록, 찾기, 달력
-    await tab("list"); await page.waitForSelector("#listbody .row")
-    ok("no horizontal overflow (list)", (await overflow()) <= 0, await overflow())
-    await shot("04-list")
+    // 나눠 냈어요: 돌려받는 돈을 적으면 내 몫만 지출로 잡습니다
+    const before1 = await page.textContent(".hero h1")
+    await page.locator("#view .row", { hasText: "김밥천국" }).click()
+    await sheetOpen()
+    await page.click('#sheet [data-act="split"]')
+    await page.click('#sheet [data-act="splitn"][data-v="2"]')
+    ok("half and half fills the amount", (await page.inputValue("#p-back")) === "4,500" && (await page.textContent("#share")) === "내 몫 4,500원만 지출로 잡아요", await page.textContent("#share"))
+    await page.waitForTimeout(500)
+    await shot("02b-sheet-split")
+    await page.click('#sheet [data-act="ok"]'); await sheetClosed()
+    await page.waitForFunction(() => document.getElementById("view").innerText.includes("내 몫 4,500원"))
+    ok("split saved and today's total counts my share only", data().tx.find((t) => t.m === "김밥천국 강남점").back === 4500 && num(await page.textContent(".hero h1")) === num(before1) - 4500, [before1, await page.textContent(".hero h1")])
+    // 친구가 보낸 돈을 그 결제에 잇기
+    await page.locator("#view .row", { hasText: "박나래" }).click()
+    await sheetOpen()
+    await page.click('#sheet [data-act="link"]')
+    await page.locator('#sheet [data-act="linkto"]', { hasText: "블루밍 플라워" }).click(); await sheetClosed()
+    await page.waitForFunction(() => document.getElementById("view").innerText.includes("내 몫 16,000원"))
+    ok("money from a friend taken off that payment, not counted as income", data().tx.find((t) => t.m === "블루밍 플라워").back === 16000 && !api.isIn(data().tx.find((t) => t.m === "박나래")), data().tx.find((t) => t.m === "박나래"))
+    await shot("01b-home-after", true)
+
+    // 내역: 달력(많이 쓴 날이 진함), 날짜 누르기, 찾기, 목록
+    await tab("list"); await page.waitForSelector(".cal")
+    ok("calendar marks today and heat levels", (await page.locator(".cal button.on").count()) === 1 && (await page.locator(".cal button.h4").count()) >= 1 && (await page.locator(".cal .lg").innerText()).includes("한 푼도 안 쓴 날"), await page.locator(".cal .lg").innerText())
+    ok("calendar shows the picked day's entries", (await page.locator("#listbody .row").count()) === data().tx.filter((t) => !t.biz && api.dayKey(t.ts) === today).length, await page.locator("#listbody .row").count())
+    ok("instalment note", (await page.evaluate(() => D.tx.filter((t) => t.inst === 3).length)) === 1)
+    ok("no horizontal overflow (calendar)", (await overflow()) <= 0, await overflow())
+    await shot("04-calendar")
     await page.fill("#q", "배달")
     const found = await page.locator("#listbody .row .rt b").allTextContents()
     ok("search finds by shop name", found.length >= 2 && found.every((x) => x.includes("배달")), found)
     await page.fill("#q", "")
-    await page.click('[data-act="mode"]'); await page.waitForSelector(".cal")
-    ok("calendar marks today", (await page.locator(".cal button.on").count()) === 1 && (await page.textContent(".cal button.on span")) !== "")
-    ok("no horizontal overflow (calendar)", (await overflow()) <= 0, await overflow())
-    await shot("05-calendar")
-    await page.click('[data-act="mode"]')
+    await page.click('[data-act="mode"][data-v="list"]'); await page.waitForFunction(() => !document.querySelector(".cal"))
+    ok("list mode groups by day", (await page.locator("#listbody .dayh").count()) >= 4 && (await page.locator("#listbody").innerText()).includes("3개월 할부 · 한 달에 12,000원씩"), await page.locator("#listbody .dayh").count())
+    ok("no horizontal overflow (list)", (await overflow()) <= 0, await overflow())
+    await shot("05-list")
+    await page.click('[data-act="mode"][data-v="cal"]')
 
     // 통계
     await tab("stats"); await page.waitForSelector(".tiles")
-    ok("stats bars and fixed costs", (await page.locator(".cat").count()) >= 4 && (await page.locator(".panel").innerText()).includes("월세"), await page.locator(".cat").count())
-    ok("category budget shown", (await page.locator(".panel").innerText()).includes("예산 300,000원"))
+    ok("stats bars and fixed costs", (await page.locator(".cat").count()) >= 4 && (await page.locator("#view").innerText()).includes("월세"), await page.locator(".cat").count())
+    ok("category budget shown", (await page.locator("#view").innerText()).includes("예산 300,000원"))
+    const dim = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate()
+    ok("donut, daily bars, top shops, payment methods", (await page.locator(".donut circle").count()) >= 3 && (await page.locator(".days button").count()) === dim && (await page.locator(".rank").count()) === 3 && (await page.locator(".stack i").count()) >= 2, [await page.locator(".donut circle").count(), await page.locator(".days button").count(), await page.locator(".rank").count()])
+    ok("donut centre shows the month total", num(await page.textContent(".dc b")) === api.pace(data(), Date.now()).used, await page.textContent(".dc b"))
     ok("no horizontal overflow (stats)", (await overflow()) <= 0, await overflow())
     ok("no clipped numbers (stats)", (await clipped()).length === 0, await clipped())
     await shot("06-stats", true)
@@ -197,8 +253,9 @@ async function main() {
     await page.click('[data-act="space"][data-v="b"]')
     await page.waitForSelector("#flow")
     let money = api.bizMoney(data())
-    ok("business home shows funds from the start amount", (await page.textContent(".hero h1")) === api.won(money.now) + "원" && (await page.textContent(".hero .s")).includes("시작 30,000,000원"), await page.textContent(".hero h1"))
-    ok("business line says grew or shrank", /불었어요|줄었어요/.test(await page.textContent("#say")), await page.textContent("#say"))
+    ok("business home shows funds from the start amount", (await page.textContent(".hero h1")) === api.won(money.now) + "원" && (await page.textContent(".hero .s")).includes("시작 3,000만원보다"), await page.textContent(".hero .s"))
+    ok("business line says grew or shrank", /늘었어요|줄었어요/.test(await page.textContent(".hero .s")) && (await page.locator(".hcard.front.gold").count()) === 1, await page.textContent(".hero .s"))
+    ok("profit by product", (await page.locator(".prod").count()) === 2 && (await page.locator(".prod").first().innerText()).includes("남는 돈"), await page.locator(".prod").allInnerTexts())
     ok("signed amounts", (await page.locator(".row .ra.plus").first().textContent()).startsWith("+") && (await page.locator(".row .ra:not(.plus)").first().textContent()).startsWith("−"))
     ok("no horizontal overflow (business)", (await overflow()) <= 0, await overflow())
     ok("no clipped numbers (business)", (await clipped()).length === 0, await clipped())
@@ -209,13 +266,18 @@ async function main() {
     await shot("07-biz-home")
     await shot("07-biz-home-full", true)
 
-    // 사업 미분류 → 고르기
-    await page.locator("#view .row", { hasText: "이서준" }).click()
+    // 사업 미분류 → 고르기 → 페이백이면 어떤 상품인지도 (전에 적은 상품 이름을 눌러서)
+    await page.locator(".ucard .uh", { hasText: "이서준" }).click()
     await sheetOpen()
     ok("business sheet offers business categories", (await page.locator("#sheet .cc").allTextContents()).join(",").startsWith("매입,페이백,광고비,배송"), await page.locator("#sheet .cc").allTextContents())
     await page.click('#sheet .cc[data-v="페이백"]')
+    await page.waitForSelector("#items")
+    await page.locator('#sheet [data-act="itemname"]', { hasText: "미니 가습기" }).click()
+    ok("known product name filled in with one tap", (await page.inputValue('#items [data-f="n"]')) === "미니 가습기")
+    await page.click('#sheet [data-act="ok"]')
     await sheetClosed()
-    ok("business category saved and learned", data().tx.find((t) => t.m === "이서준").cat === "페이백" && Object.values(data().brules).includes("페이백"))
+    await page.waitForFunction(() => window.__q.length === 0 && window.__waiting === true)
+    ok("business category saved and learned", data().tx.find((t) => t.m === "이서준").cat === "페이백" && Object.values(data().brules).includes("페이백") && data().tx.find((t) => t.m === "이서준").items[0].n === "미니 가습기", data().tx.find((t) => t.m === "이서준"))
 
     // 매입: 무엇을 몇 개 샀는지 적기
     await page.locator("#view .row", { hasText: "1688구매대행" }).click()
@@ -233,6 +295,10 @@ async function main() {
     await page.waitForFunction(() => document.getElementById("view").innerText.includes("실리콘 주걱 500개"))
     const buy = data().tx.find((t) => t.m === "1688구매대행")
     ok("items saved", buy.items.length === 1 && buy.items[0].n === "실리콘 주걱" && buy.items[0].q === 500, buy.items)
+    ok("a product that cost more than it earned is marked", (await page.locator(".prod", { hasText: "실리콘 주걱" }).innerText()).includes("아직 적자"), await page.locator(".prod", { hasText: "실리콘 주걱" }).innerText())
+    await page.click('[data-act="range"][data-v="1"]')
+    ok("chart range switch", (await page.locator('[data-act="range"].on').textContent()) === "1달" && (await page.locator("#flow").count()) === 1)
+    await shot("08b-biz-home-after", true)
 
     // 사업 통계 + 매입 장부
     await tab("stats"); await page.waitForSelector(".ledger")
@@ -259,6 +325,11 @@ async function main() {
     ok("budget saved", data().budget.total === 600000 && data().budget.cats["식비"] === 300000, data().budget)
     await page.click('[data-act="acct"][data-k="5678"][data-v="b"]')
     ok("accounts listed with personal/business switch", (await page.locator('[data-act="acct"].on').count()) >= 3)
+    // 카드값 나가는 날
+    await page.locator("[data-payday]").first().fill("14")
+    await page.locator("[data-payday]").first().dispatchEvent("change")
+    await page.waitForFunction(() => document.getElementById("toast").textContent.includes("14일"))
+    ok("card payday saved", data().accts.some((a) => a.payday === 14 && a.cum === 440400), data().accts)
     // 끝자리를 잘못 등록한 빈 계좌는 지울 수 있고, 내역이 있는 계좌에는 지우기 버튼이 없습니다
     await page.fill("#a-k", "9999"); await page.click('[data-act="addacct"]')
     await page.waitForSelector('[data-act="delacct"][data-k="9999"]')
@@ -337,7 +408,8 @@ async function main() {
     await sheetOpen(); await page.waitForSelector("#peek.on")
     ok("pay sheet: shop, amount, auto category", (await page.textContent("#sheet .sh .rt b")) === "배달의민족" && (await page.textContent("#sheet .sh .ra")) === "19,800원" && (await page.textContent("#sheet .st")).includes("식비로 자동 분류했어요"), await page.textContent("#sheet .st"))
     ok("pay sheet: maenun says something", (await page.textContent("#sheet .bubble")).length > 3, await page.textContent("#sheet .bubble"))
-    ok("known sheet is about a third of the screen", (await sheetRatio()) < 0.4, await sheetRatio())
+    ok("known sheet is about half of the screen", (await sheetRatio()) < 0.55, await sheetRatio())
+    ok("pop-up mode: the amount just paid is shown large above the eyes", (await page.locator("#pophead.on").count()) === 1 && (await page.textContent("#pophead")).replace(/\s/g, "") === "방금결제했어요19,800원" && (await page.evaluate(() => { const h = document.getElementById("pophead").getBoundingClientRect(), p = document.getElementById("peek").getBoundingClientRect(); return h.top >= 0 && h.bottom <= p.top + 4 })), await page.textContent("#pophead"))
     await page.waitForTimeout(1000)
     await shot("12-pay-known")
     await page.click('#sheet [data-act="memo"]')
@@ -355,7 +427,7 @@ async function main() {
     ok("step 1 answers with the link that opens this payment", !!link && data().tx.some((t) => t.id === link[1] && t.m === "처음가본집"), env.output)
     d2 = run({ dir, realTimers: true, config: { runsInApp: true }, args: { queryParameters: { act: "sheet", id: link ? link[1] : "" } }, WebView })
     await sheetOpen(); await page.waitForSelector("#peek.on")
-    ok("step 2 opens the sheet for that payment", (await page.textContent("#sheet .sh .rt b")) === "처음가본집" && (await page.locator("#sheet .cc").count()) >= 11)
+    ok("step 2 opens the sheet for that payment", (await page.textContent("#sheet .sh .rt b")) === "처음가본집" && (await page.locator("#sheet .cc").count()) === 8 && (await page.textContent("#sheet .bubble")) === "처음 가 본 곳이네요. 뭐 샀어요?", await page.textContent("#sheet .bubble"))
     await page.waitForTimeout(1000)
     await shot("13-pay-unknown")
     await page.click('#sheet .cc[data-v="식비"]'); await sheetClosed()
@@ -375,12 +447,16 @@ async function main() {
     const wd = data()
     const sizes = { small: [158, 158], medium: [338, 158], large: [338, 354] }
     const dark = scheme === "dark"
-    let html = `<body style="margin:0;padding:24px;background:${dark ? "#000" : "#dfe3ea"};display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;width:560px">`
+    let html = `<body style="margin:0;padding:24px;background:${dark ? "#000" : "#dfe3ea"};display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;width:720px">`
     for (const fam of Object.keys(sizes)) html += widgetHTML(api.buildWidget(wd, fam, Date.now()), sizes[fam][0], sizes[fam][1], dark)
     const over = JSON.parse(JSON.stringify(wd)); over.budget.total = 100000; for (const t of over.tx) if (!t.cat && !t.biz) t.cat = "기타"
     html += widgetHTML(api.buildWidget(over, "small", Date.now()), 158, 158, dark)
+    html += widgetHTML(api.buildWidget(over, "medium", Date.now()), 338, 158, dark)
+    html += widgetHTML(api.buildWidget(wd, "small", Date.now() + 3 * DAY), 158, 158, dark)
+    const noBud = JSON.parse(JSON.stringify(wd)); noBud.budget.total = 0
+    html += widgetHTML(api.buildWidget(noBud, "medium", Date.now()), 338, 158, dark)
     html += widgetHTML(api.buildWidget(api.defaultData(), "small", Date.now()), 158, 158, dark) + "</body>"
-    await page.setViewportSize({ width: 608, height: 800 })
+    await page.setViewportSize({ width: 768, height: 800 })
     await page.setContent(html)
     await page.screenshot({ path: path.join(out, `15-widgets-${scheme}.png`), fullPage: true })
     await ctx.close()

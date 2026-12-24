@@ -1,11 +1,13 @@
 // ===== 자동 가계부 (GAGYEBU_SCRIPT_MARK) =====
 // Scriptable 앱에서 돌아가는 스크립트입니다. 데이터는 아이폰 안(스크립트 폴더의 gagyebu-data)에만 저장됩니다.
-const VERSION = "2.0.4"
+const VERSION = "2.1.0"
 const UPDATE_URL = "https://raw.githubusercontent.com/reim2140-pixel/zombie/claude/sleepy-dirac-3yqk5q/gagyebu/gagyebu.js"
 const DATA_DIR = "gagyebu-data"
 const EXCLUDE = "제외"
 const UNKNOWN = "알 수 없음"
 const BUY = "매입"
+const SALE = "정산"
+const PAYBACK = "페이백"
 const MIN = 60000
 const DAY = 86400000
 
@@ -25,9 +27,9 @@ const DEFAULT_BCATS = [
 ]
 // 색: [화이트 모드, 다크 모드]
 const COLORS = {
-  orange: ["#B45A00", "#FFB45C"], yellow: ["#8A6A00", "#FFD95C"], pink: ["#B8127F", "#FF8FD6"], rose: ["#C92A4B", "#FF8A9B"],
-  red: ["#C7372B", "#FF8272"], blue: ["#1E5FD0", "#7FB2FF"], cyan: ["#0A7C96", "#5EE6FF"], mint: ["#0B8A6C", "#5CF2D0"],
-  lime: ["#5C7A00", "#C8FF4D"], violet: ["#5B3DF5", "#B3A1FF"], gray: ["#5E5B73", "#C4C2D6"],
+  orange: ["#A85400", "#FFB45C"], yellow: ["#8A6200", "#FFD95C"], pink: ["#B8207F", "#FF7AD9"], rose: ["#C22A52", "#FF6B8B"],
+  red: ["#C7372B", "#FF8272"], blue: ["#2F6FDB", "#6BA8FF"], cyan: ["#0A7C96", "#5EE6FF"], mint: ["#0A7D5A", "#5CE6B8"],
+  lime: ["#4E7A00", "#C8FF4D"], violet: ["#5B45D6", "#A08CFF"], gray: ["#5F5D75", "#B9B7CC"],
 }
 // 위젯에서 쓰는 아이폰 기본 그림 이름
 const SF = {
@@ -125,7 +127,11 @@ const isOut = (t) => (t.kind === "pay" || t.kind === "out") && !t.cx && t.cat !=
 const isIn = (t) => t.kind === "in" && !t.cx && t.cat !== EXCLUDE
 const isSpend = (t) => isOut(t) && !t.biz
 const needsCat = (t) => !t.cx && !t.cat && (t.biz ? true : t.kind !== "in")
-const sumAmt = (list) => list.reduce((s, t) => s + t.amt, 0)
+// 나눠 낸 결제는 돌려받은 돈(back)을 뺀 내 몫만 셉니다
+const net = (t) => Math.max(0, t.amt - (t.back || 0))
+const sumAmt = (list) => list.reduce((s, t) => s + net(t), 0)
+// 품목(상품)을 적을 수 있는 사업 내역: 매입 · 정산 · 페이백 (상품별 이익 계산에 씁니다)
+const hasItems = (t) => !!t.biz && (t.cat === BUY || t.cat === SALE || t.cat === PAYBACK)
 const spendOnDay = (data, key) => data.tx.filter((t) => isSpend(t) && dayKey(t.ts) === key).sort((a, b) => b.ts - a.ts)
 const spendInMonth = (data, ym) => data.tx.filter((t) => isSpend(t) && monthKey(t.ts) === ym)
 const uncategorized = (data) => data.tx.filter(needsCat).sort((a, b) => b.ts - a.ts)
@@ -188,6 +194,8 @@ const RE_SKIP = /인증\s*(번호|코드)|일회용|OTP|\(광고\)|\[광고\]|�
 const RE_BAL = /(거래\s*후\s*잔액|잔여\s*잔액|잔여\s*한도|이용\s*한도|잔액|출금\s*가능\s*금액|총\s*누적|누적|이용\s*가능)\s*[:：]?\s*-?[\d,]+\s*원?/g
 const RE_ACCT = /(입출금통장|입출금계좌|모임통장|개인사업자통장|사업자통장|저금통|세이프박스|통장|계좌|체크카드|신용카드|카드)\s*(\([^)]*\)|\[[^\]]*\])?\s*$/
 const RE_AMT = /([\d,]*\d)\s*원/g
+const RE_CUM = /총\s*누적\s*[:：]?\s*([\d,]*\d)\s*원?/
+const RE_INST = /원\s*\(?\s*(\d{1,2})\s*개월|할부\s*(\d{1,2})\s*개월|(\d{1,2})\s*개월\s*할부/
 const RE_BALNUM = /(?:거래\s*후\s*잔액|잔여\s*잔액|잔액)\s*[:：]?\s*(-?[\d,]*\d)\s*원?/
 
 // 알림 글자를 읽기 전에 정리합니다. 겉보기엔 같아도 자모가 풀린 한글(NFD), 보이지 않는 글자, 특수 공백이 섞여 오면
@@ -276,6 +284,11 @@ function parseNotice(raw) {
   const out = { ok: true, kind, amt, merchant, src, acct: detectAcct(text, src) }
   const b = text.match(RE_BALNUM)
   if (b) out.bal = parseInt(b[1].replace(/,/g, ""), 10)
+  // 카드 알림의 '총누적 352,475원'(이번에 청구될 금액)과 할부 개월 수
+  const c = text.match(RE_CUM)
+  if (c) out.cum = parseInt(c[1].replace(/,/g, ""), 10)
+  const im = kind === "pay" ? text.match(RE_INST) : null
+  if (im) { const mo = parseInt(im[1] || im[2] || im[3], 10); if (mo >= 2 && mo <= 60) out.inst = mo }
   return out
 }
 
@@ -291,10 +304,11 @@ function ingest(data, raw, now) {
   if (!p.ok) return logit("무시: " + p.why)
 
   const ac = touchAcct(data, p.acct, p.src)
+  if (typeof p.cum === "number" && !(ac.cumTs > now)) { ac.cum = p.cum; ac.cumTs = now }
   const biz = ac.biz ? 1 : 0
   const same = (t) => (t.biz ? 1 : 0) === biz
   const tag = biz ? "[사업] " : ""
-  const mk = (kind) => { const t = { id: newId(now), ts: now, amt: p.amt, m: p.merchant, cat: "", src: p.src, acct: ac.k, kind }; if (biz) t.biz = 1; if (typeof p.bal === "number") t.bal = p.bal; return t }
+  const mk = (kind) => { const t = { id: newId(now), ts: now, amt: p.amt, m: p.merchant, cat: "", src: p.src, acct: ac.k, kind }; if (biz) t.biz = 1; if (typeof p.bal === "number") t.bal = p.bal; if (p.inst && kind !== "in") t.inst = p.inst; return t }
 
   if (p.kind === "cancel") {
     const key = norm(p.merchant)
@@ -322,6 +336,7 @@ function ingest(data, raw, now) {
     const oldGeneric = RE_PG.test(twin.m) || twin.m === UNKNOWN
     if (newGeneric && !oldGeneric) { if (p.src !== twin.src) twin.via = p.src; return logit(tag + "중복 합침: " + twin.m + " " + won(p.amt) + "원") }
     if (oldGeneric && !newGeneric) {
+      if (p.inst && !twin.inst) twin.inst = p.inst
       if (p.src !== twin.src) { twin.via = twin.src; twin.src = p.src }
       twin.m = p.merchant
       if (!twin.cat || twin.auto) { twin.cat = biz ? categorizeBiz(data, p.merchant, "out") : categorize(data, p.merchant); twin.auto = 1 }
@@ -428,10 +443,16 @@ function insight(data, t, now) {
     const m = bizMoney(data)
     if (m.set && t.ts >= m.since && !t.cx) return t.kind === "in" ? { text: "사업 자금이 " + won(m.now) + "원으로 늘었어요", mood: "pleased" } : { text: "사업 자금 " + won(m.now) + "원 남았어요", mood: m.now < m.start ? "watch" : "pleased" }
     if (t.cat === BUY && !(t.items && t.items.length)) return { text: "무엇을 몇 개 샀는지 적어주세요", mood: "watch" }
+    if (t.cat === SALE && !(t.items && t.items.length)) return { text: "어떤 상품이 팔린 돈인지 적어주세요", mood: "pleased" }
     if (t.kind === "in") return { text: "이번 달 들어온 돈 " + won(b.inn) + "원이에요", mood: "pleased" }
     return { text: "이번 달 사업으로 나간 돈 " + won(b.out) + "원이에요", mood: b.net < 0 ? "glare" : "watch" }
   }
   if (t.kind === "in") return { text: won(t.amt) + "원 들어왔어요", mood: "pleased" }
+  if (needsCat(t)) {
+    const k0 = norm(t.m)
+    const been = t.m !== UNKNOWN && data.tx.some((x) => x !== t && !x.biz && x.ts < t.ts && norm(x.m) === k0)
+    return { text: been ? "어디에 쓴 돈인지 골라주세요" : "처음 가 본 곳이네요. 뭐 샀어요?", mood: "watch" }
+  }
   const month = spendInMonth(data, ym)
   const used = sumAmt(month)
   if (t.cat && data.budget.cats[t.cat] > 0) {
@@ -459,6 +480,47 @@ function insight(data, t, now) {
   const today = spendOnDay(data, dayKey(t.ts))
   return { text: "오늘 " + today.length + "건, " + won(sumAmt(today)) + "원 썼어요", mood: "watch" }
 }
+// 예산 흐름: 오늘 더 써도 되는 돈과, 이 속도면 월말에 얼마가 되는지.
+//  · 하루 씀씀이는 고정 지출(월세처럼 매달 나가는 돈)을 빼고 셉니다. 아직 안 나간 이번 달 고정 지출(due)은 따로 챙깁니다.
+//  · day: 오늘 하루 몫 (오늘 아침에 남아 있던 예산 ÷ 남은 날).  left: 그중 아직 안 쓴 돈 (넘겼으면 음수)
+function pace(data, now) {
+  const d = new Date(now), ym = monthKey(now), today = dayKey(now)
+  const dim = daysIn(d.getFullYear(), d.getMonth()), dom = d.getDate()
+  const month = spendInMonth(data, ym)
+  const used = sumAmt(month)
+  const spentToday = sumAmt(month.filter((t) => dayKey(t.ts) === today))
+  const yest = sumAmt(spendOnDay(data, dayKey(new Date(d.getFullYear(), d.getMonth(), dom - 1, 12).getTime())))
+  const total = data.budget.total || 0
+  const fixed = recurring(data, now)
+  const keys = {}
+  for (const f of fixed) keys[f.k] = 1
+  const end = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime()
+  const due = fixed.filter((f) => !f.paid && f.next < end).reduce((s, f) => s + f.amt, 0)
+  const variable = sumAmt(month.filter((t) => !keys[norm(t.m)]))
+  const rate = variable / dom
+  const forecast = Math.round((used + rate * (dim - dom) + due) / 1000) * 1000
+  const daysLeft = dim - dom + 1
+  const out = { used, today: spentToday, yest, total, due, rate: Math.round(rate), forecast: Math.max(forecast, used), daysLeft, dom, dim, day: 0, left: 0, monthLeft: total - used }
+  if (total) {
+    out.day = Math.max(0, Math.floor((total - (used - spentToday) - due) / daysLeft / 100) * 100)
+    out.left = out.day - spentToday
+  }
+  return out
+}
+// 오늘까지 며칠째 한 푼도 안 썼는지 (오늘 썼으면 0). 기록을 시작하기 전 날은 세지 않습니다.
+function quietDays(data, now) {
+  const spends = data.tx.filter(isSpend)
+  if (!spends.length) return 0
+  const first = Math.min.apply(null, spends.map((t) => t.ts))
+  const d = new Date(now)
+  let n = 0
+  for (let i = 0; i < 60; i++) {
+    const ts = new Date(d.getFullYear(), d.getMonth(), d.getDate() - i, 12).getTime()
+    if (dayKey(ts) < dayKey(first) || spendOnDay(data, dayKey(ts)).length) break
+    n++
+  }
+  return n
+}
 // 홈 화면에서 매눈이 돌아가며 하는 말
 function maenunLines(data, now, biz) {
   const out = []
@@ -485,13 +547,12 @@ function maenunLines(data, now, biz) {
   if (!today.length) out.push({ text: "오늘은 아직 안 썼어요", mood: "rest" })
   else out.push({ text: "오늘 " + today.length + "건, " + won(sumAmt(today)) + "원 썼어요", mood: "watch" })
   if (total) {
-    const d = new Date(now)
     const left = total - used
-    const daysLeft = daysIn(d.getFullYear(), d.getMonth()) - d.getDate() + 1
     if (left < 0) out.push({ text: "이번 달 예산을 " + won(-left) + "원 넘었어요", mood: "glare" })
     else {
       out.push({ text: "이번 달 예산 " + won(left) + "원 남았어요", mood: "pleased" })
-      out.push({ text: "하루 " + won(Math.floor(left / daysLeft / 100) * 100) + "원씩 쓰면 딱 맞아요", mood: "watch" })
+      const p = pace(data, now)
+      out.push(p.left >= 0 ? { text: "오늘 " + won(p.left) + "원 더 써도 돼요", mood: "pleased" } : { text: "오늘 쓸 돈보다 " + won(-p.left) + "원 더 썼어요", mood: "watch" })
     }
   }
   const soon = recurring(data, now).filter((f) => f.next > now && f.next - now < 3 * DAY)[0]
@@ -661,21 +722,62 @@ const Store = {
 
 // ---------- 위젯 ----------
 const dyn = (l, d) => Color.dynamic(new Color(l), new Color(d))
+const mixHex = (stops, f) => {
+  const x = Math.min(0.9999, Math.max(0, f)) * (stops.length - 1), i = Math.floor(x), r = x - i
+  const a = parseInt(stops[i].slice(1), 16), b = parseInt(stops[i + 1].slice(1), 16)
+  const ch = (sh) => Math.round(((a >> sh) & 255) + (((b >> sh) & 255) - ((a >> sh) & 255)) * r)
+  return "#" + ((1 << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).slice(1).toUpperCase()
+}
+// 예산 고리 그림: 쓴 만큼 색이 차오릅니다 (위젯에는 도형이 없어서 그림으로 그려 넣습니다)
+function ringImage(pct, size, lw, hot) {
+  const ctx = new DrawContext()
+  ctx.size = new Size(size, size); ctx.opaque = false; ctx.respectScreenScale = true
+  const c = size / 2, r = (size - lw) / 2
+  const pt = (a) => new Point(c + r * Math.cos(a), c + r * Math.sin(a))
+  const arc = (a0, a1, color) => {
+    const n = Math.max(2, Math.ceil((a1 - a0) / 0.05)), pts = []
+    for (let i = 0; i <= n; i++) pts.push(pt(a0 + ((a1 - a0) * i) / n))
+    const p = new Path(); p.addLines(pts)
+    ctx.addPath(p); ctx.setStrokeColor(color); ctx.setLineWidth(lw); ctx.strokePath()
+  }
+  const stops = hot ? ["#FF5C8A", "#FFB45C"] : ["#3FD9B0", "#9C86FF", "#FF7AD9"]
+  const a0 = -Math.PI / 2, full = Math.PI * 2, f = Math.min(1, Math.max(0, pct))
+  arc(a0, a0 + full, new Color("#8E8EA8", 0.28))
+  if (f > 0) {
+    const N = 28, end = a0 + full * f
+    for (let i = 0; i < N; i++) arc(a0 + ((end - a0) * i) / N, Math.min(end, a0 + ((end - a0) * (i + 1)) / N + 0.03), new Color(mixHex(stops, (i + 0.5) / N)))
+    const cap = (a, hex) => { const q = pt(a); ctx.setFillColor(new Color(hex)); ctx.fillEllipse(new Rect(q.x - lw / 2, q.y - lw / 2, lw, lw)) }
+    cap(a0, stops[0]); if (f < 0.97) cap(end, stops[stops.length - 1])
+  }
+  return ctx.getImage()
+}
 function buildWidget(data, family, now) {
-  const INK = dyn("#100E1E", "#F5F4FA"), SUB = dyn("#5E5B73", "#A9A7BB"), WARN = dyn("#B8127F", "#FF8FD6")
+  const INK = dyn("#100E1E", "#F5F5FA"), SUB = dyn("#5F5D75", "#A9A9C2"), WARN = dyn("#B8207F", "#FF9BDC"), GOOD = dyn("#006B4D", "#7CFFD8")
+  const TRACK = dyn("#E4E2EE", "#2E2E42"), BAR = dyn("#C9C6DC", "#4A4A6A")
   const w = new ListWidget()
   const today = spendOnDay(data, dayKey(now))
   const total = sumAmt(today)
-  const month = sumAmt(spendInMonth(data, monthKey(now)))
+  const p = pace(data, now)
+  const month = p.used
   const unc = uncategorized(data).filter((t) => !t.biz).length
-  const bud = data.budget.total || 0
-  const mood = bud && month > bud ? "glare" : !today.length ? "rest" : unc ? "watch" : "pleased"
+  const bud = p.total
+  const over = !!bud && month > bud
+  const quiet = quietDays(data, now)
+  const mood = over ? "glare" : !today.length ? "rest" : unc ? "watch" : "pleased"
   try { w.url = URLScheme.forRunningScript() } catch (e) {}
   w.refreshAfterDate = new Date(now + 5 * MIN)
 
   const text = (parent, s, font, color, limit) => { const t = parent.addText(String(s)); t.font = font; if (color) t.textColor = color; t.lineLimit = limit || 1; return t }
-  const foot = unc ? "미분류 " + unc + "건 · 눌러서 분류" : bud ? (month > bud ? "예산 " + won(month - bud) + "원 넘음" : "남은 예산 " + won(bud - month) + "원") : "이번 달 " + won(month) + "원"
-  const footColor = unc || (bud && month > bud) ? WARN : SUB
+  // 한 줄 상태: 급한 것부터 (예산 넘음 → 미분류 → 안 쓴 날 → 어제와 비교 → 남은 예산)
+  const status = () => {
+    if (over) return [(family === "small" ? "예산 " : "예산을 ") + won(month - bud) + (family === "small" ? "원 넘음" : "원 넘었어요"), WARN]
+    if (unc) return ["미분류 " + unc + "건 · 눌러서 분류", WARN]
+    if (!today.length) return [quiet >= 2 ? quiet + "일째 안 쓰는 중" : "오늘은 아직 안 썼어요", GOOD]
+    if (p.yest && p.yest !== total) return ["어제보다 " + won(Math.abs(total - p.yest)) + "원 " + (total < p.yest ? "적어요" : "더 썼어요"), total < p.yest ? GOOD : SUB]
+    if (bud) return ["남은 예산 " + won(bud - month) + "원", SUB]
+    return ["이번 달 " + won(month) + "원", SUB]
+  }
+  const st = status()
 
   if (family === "accessoryInline") { text(w, "오늘 " + won(total) + "원", Font.systemFont(12)); return w }
   if (family === "accessoryCircular") {
@@ -688,11 +790,12 @@ function buildWidget(data, family, now) {
   if (family === "accessoryRectangular") {
     text(w, "오늘 쓴 돈", Font.systemFont(11))
     const t = text(w, won(total) + "원", Font.boldSystemFont(17)); t.minimumScaleFactor = 0.6
-    text(w, foot, Font.systemFont(11))
+    text(w, st[0], Font.systemFont(11))
     return w
   }
 
-  w.backgroundColor = dyn("#FFFFFF", "#14141C")
+  // 바탕: 예산을 넘은 날은 붉게, 한 푼도 안 쓴 날은 푸르게 물듭니다
+  w.backgroundColor = over ? dyn("#FFE9EF", "#2B121C") : !today.length && quiet >= 1 ? dyn("#E4F8EF", "#10261F") : dyn("#FFFFFF", "#14141F")
   // 매눈: 위젯은 움직일 수 없어서, 새로 고쳐질 때마다 자리를 조금씩 옮깁니다.
   const eyesRow = (parent, width, maxDrift) => {
     const r = parent.addStack(); r.layoutHorizontally(); r.centerAlignContent()
@@ -703,77 +806,109 @@ function buildWidget(data, family, now) {
     r.addSpacer()
     return r
   }
-  const icon = (parent, t, size) => {
-    const c = catInfo(data, t)
-    const col = COLORS[c.c] || COLORS.gray
-    try {
-      const s = SFSymbol.named(SF[c.i] || "circle.fill"); s.applyFont(Font.systemFont(size))
-      const im = parent.addImage(s.image); im.imageSize = new Size(size + 3, size + 3); im.tintColor = dyn(col[0], col[1])
-    } catch (e) { text(parent, "•", Font.boldSystemFont(size), dyn(col[0], col[1])) }
-  }
-  const row = (parent, t, size, nameLen) => {
-    const r = parent.addStack(); r.layoutHorizontally(); r.centerAlignContent(); r.spacing = 6
-    icon(r, t, size)
-    text(r, cut(t.m, nameLen), Font.semiboldSystemFont(size), INK)
-    r.addSpacer()
-    text(r, won(t.amt), Font.boldSystemFont(size), INK)
-  }
-  const empty = (parent, size) => text(parent, "아직 쓴 돈이 없어요", Font.systemFont(size), SUB)
   const head = (parent, big) => {
-    text(parent, "오늘 쓴 돈 · " + today.length + "건", Font.semiboldSystemFont(11), SUB)
-    parent.addSpacer(2)
+    text(parent, "오늘 쓴 돈", Font.semiboldSystemFont(11), SUB)
+    parent.addSpacer(1)
     const t = text(parent, won(total) + "원", Font.heavySystemFont(big), INK); t.minimumScaleFactor = 0.5
   }
-  const footLine = (parent, size) => { const t = text(parent, foot, Font.semiboldSystemFont(size), footColor); t.minimumScaleFactor = 0.75 }
+  const line = (parent, size) => { const t = text(parent, st[0], Font.boldSystemFont(size), st[1]); t.minimumScaleFactor = 0.7; return t }
+  // 이번 주 막대 (월~일). 오늘은 밝은 색, 아직 안 온 날은 낮은 받침만.
+  const ws = weekStart(now), dow = (new Date(now).getDay() + 6) % 7
+  const week = []
+  for (let i = 0; i < 7; i++) { const d = new Date(ws); d.setDate(d.getDate() + i); week.push(i > dow ? 0 : sumAmt(spendOnDay(data, dayKey(d.getTime())))) }
+  const wmax = Math.max(1, Math.max.apply(null, week))
+  const bars = (parent, width, height, gap, labels) => {
+    const row = parent.addStack(); row.layoutHorizontally(); row.bottomAlignContent(); row.spacing = gap
+    const bw = Math.floor((width - gap * 6) / 7)
+    for (let i = 0; i < 7; i++) {
+      const col = row.addStack(); col.layoutVertically(); col.spacing = 4
+      const h = week[i] ? Math.max(5, Math.round((week[i] / wmax) * height)) : 4
+      const bar = col.addStack(); bar.size = new Size(bw, h); bar.cornerRadius = Math.min(6, Math.floor(bw / 3), Math.floor(h / 2))
+      bar.backgroundColor = i === dow && week[i] ? new Color("#7ED957") : week[i] ? BAR : TRACK
+      if (i === dow && week[i]) { try { const g = new LinearGradient(); g.colors = [new Color("#B4F03C"), new Color("#3CCBEE")]; g.locations = [0, 1]; g.startPoint = new Point(0.5, 0); g.endPoint = new Point(0.5, 1); bar.backgroundGradient = g } catch (e) {} }
+      if (labels) {
+        const lb = col.addStack(); lb.size = new Size(bw, 13); lb.layoutHorizontally(); lb.addSpacer()
+        text(lb, "월화수목금토일"[i], i === dow ? Font.boldSystemFont(10) : Font.systemFont(10), i === dow ? INK : SUB); lb.addSpacer()
+      }
+    }
+    return row
+  }
+  const row = (parent, t, size, nameLen) => {
+    const r = parent.addStack(); r.layoutHorizontally(); r.centerAlignContent(); r.spacing = 8
+    const c = COLORS[catInfo(data, t).c] || COLORS.gray
+    const dot = r.addStack(); dot.size = new Size(11, 11); dot.cornerRadius = 4; dot.backgroundColor = new Color(c[1])
+    text(r, cut(t.m, nameLen), Font.semiboldSystemFont(size), INK)
+    r.addSpacer()
+    text(r, won(net(t)), Font.boldSystemFont(size), INK)
+  }
 
-  // 매눈이 주인공: 위젯 위쪽을 크게 차지하고 지켜봅니다.
+  // 작은 위젯: 매눈 · 오늘 쓴 돈 · 이번 주 막대 (급한 일이 있으면 막대 자리에 한 줄)
   if (family === "small") {
-    w.setPadding(13, 14, 12, 14)
-    eyesRow(w, 112, 14)
+    w.setPadding(13, 14, 13, 14)
+    eyesRow(w, 104, 16)
     w.addSpacer()
     head(w, 22)
-    w.addSpacer(3)
-    footLine(w, 11)
+    w.addSpacer(6)
+    if (over || unc || !today.length) line(w, 12)
+    else bars(w, 124, 22, 4, false)
     return w
   }
 
   if (family === "large" || family === "extraLarge") {
-    w.setPadding(16, 16, 14, 16)
+    w.setPadding(16, 16, 15, 16)
     const h = w.addStack(); h.layoutHorizontally(); h.topAlignContent()
-    const l = h.addStack(); l.layoutVertically(); l.size = new Size(196, 0)
-    eyesRow(l, 150, 40)
+    const l = h.addStack(); l.layoutVertically(); l.size = new Size(190, 0)
+    eyesRow(l, 124, 46)
     h.addSpacer()
     const r = h.addStack(); r.layoutVertically()
     text(r, "이번 달", Font.systemFont(11), SUB).rightAlignText()
     text(r, won(month) + "원", Font.boldSystemFont(14), INK).rightAlignText()
-    w.addSpacer(8)
-    head(w, 28)
-    w.addSpacer(12)
-    if (!today.length) empty(w, 13)
-    const max = family === "large" ? 7 : 14
-    for (const x of today.slice(0, max)) { row(w, x, 13, 14); w.addSpacer(7) }
+    w.addSpacer(6)
+    head(w, 30)
+    w.addSpacer(10)
+    bars(w, 306, 54, 9, true)
+    w.addSpacer(10)
+    const max = family === "large" ? 3 : 9
+    if (!today.length) text(w, "오늘은 아직 쓴 돈이 없어요", Font.systemFont(13), SUB)
+    for (const x of today.slice(0, max)) { row(w, x, 13, 15); w.addSpacer(8) }
     if (today.length > max) text(w, "외 " + (today.length - max) + "건", Font.systemFont(11), SUB)
     w.addSpacer()
-    footLine(w, 11)
+    line(w, 12)
     return w
   }
 
-  // medium
-  w.setPadding(13, 16, 12, 16)
-  const main = w.addStack(); main.layoutHorizontally(); main.spacing = 14
-  const l = main.addStack(); l.layoutVertically(); l.size = new Size(132, 0)
-  eyesRow(l, 116, 14)
+  // 중간 위젯: 왼쪽에 매눈과 오늘 쓴 돈, 오른쪽에 예산 고리 (예산을 안 정했으면 이번 주 막대)
+  w.setPadding(13, 16, 13, 16)
+  const main = w.addStack(); main.layoutHorizontally(); main.centerAlignContent()
+  const l = main.addStack(); l.layoutVertically(); l.size = new Size(176, 0)
+  eyesRow(l, 104, 22)
   l.addSpacer()
   head(l, 22)
-  l.addSpacer(3)
-  footLine(l, 10)
+  l.addSpacer(2)
+  line(l, 11)
+  main.addSpacer()
   const r = main.addStack(); r.layoutVertically()
-  r.addSpacer()
-  if (!today.length) empty(r, 12)
-  const max = today.length > 4 ? 3 : 4
-  for (const x of today.slice(0, max)) { row(r, x, 12, 9); r.addSpacer(8) }
-  if (today.length > max) text(r, "외 " + (today.length - max) + "건", Font.systemFont(10), SUB)
-  r.addSpacer()
+  if (bud) {
+    const pct = month / bud
+    const mid = r.addStack(); mid.layoutHorizontally(); mid.addSpacer()
+    const ring = mid.addStack(); ring.size = new Size(92, 92); ring.layoutVertically()
+    try { ring.backgroundImage = ringImage(pct, 92, 11, over) } catch (e) {}
+    ring.addSpacer()
+    const a = ring.addStack(); a.layoutHorizontally(); a.addSpacer(); text(a, Math.round(pct * 100) + "%", Font.heavySystemFont(17), INK); a.addSpacer()
+    const b = ring.addStack(); b.layoutHorizontally(); b.addSpacer(); text(b, "예산", Font.systemFont(10), SUB); b.addSpacer()
+    ring.addSpacer()
+    mid.addSpacer()
+    r.addSpacer(6)
+    const f = r.addStack(); f.layoutHorizontally(); f.addSpacer()
+    const ft = text(f, over ? "한 달 예산 " + won(bud) + "원" : "남은 예산 " + won(bud - month) + "원", Font.semiboldSystemFont(11), over ? WARN : SUB); ft.minimumScaleFactor = 0.7
+    f.addSpacer()
+  } else {
+    text(r, "이번 주", Font.semiboldSystemFont(11), SUB)
+    r.addSpacer(8)
+    bars(r, 118, 62, 5, true)
+    r.addSpacer(6)
+    text(r, won(week.reduce((s2, v) => s2 + v, 0)) + "원", Font.boldSystemFont(13), INK)
+  }
   return w
 }
 
@@ -857,10 +992,10 @@ function viewState(data, extra) {
   const s = {
     now, version: VERSION, exclude: EXCLUDE, unknown: UNKNOWN, buy: BUY, colors: COLORS, icons: Object.keys(SF),
     cats: data.cats, bcats: data.bcats, rules: data.rules, brules: data.brules, accts: data.accts.map((x) => Object.assign({}, x, { n: data.tx.filter((t) => t.acct === x.k).length })), budget: data.budget, money: bizMoney(data),
-    set: data.set, log: data.log, fixed: recurring(data, now), fixedOn: data.fixed.on, tips,
+    set: data.set, log: data.log, fixed: recurring(data, now), fixedOn: data.fixed.on, tips, pace: pace(data, now), quiet: quietDays(data, now), sale: SALE, payback: PAYBACK,
     lines: { p: maenunLines(data, now, false), b: maenunLines(data, now, true) },
     snaps: Store.snaps(), backupAt: data.backupAt || 0, backupWhere: data.backupWhere || "",
-    tx: data.tx.map((t) => ({ id: t.id, ts: t.ts, amt: t.amt, m: t.m, cat: t.cat || "", src: t.src || "", acct: t.acct || "", via: t.via || "", kind: t.kind, cx: t.cx || 0, memo: t.memo || "", biz: t.biz ? 1 : 0, items: t.items || [], auto: t.auto ? 1 : 0, bal: typeof t.bal === "number" ? t.bal : null })),
+    tx: data.tx.map((t) => ({ id: t.id, ts: t.ts, amt: t.amt, m: t.m, cat: t.cat || "", src: t.src || "", acct: t.acct || "", via: t.via || "", kind: t.kind, cx: t.cx || 0, memo: t.memo || "", biz: t.biz ? 1 : 0, items: t.items || [], auto: t.auto ? 1 : 0, bal: typeof t.bal === "number" ? t.bal : null, back: Math.min(t.amt, t.back || 0), inst: t.inst || 0, for: t.for || "" })),
   }
   return Object.assign(s, extra || {})
 }
@@ -881,11 +1016,11 @@ function toCSV(data, what) {
     return rows.join("\n")
   }
   const biz = what === "biz"
-  const rows = [["날짜", "시간", "가게", "금액", "카테고리", "계좌", "종류", "취소", "메모"].join(",")]
+  const rows = [["날짜", "시간", "가게", "금액", "카테고리", "계좌", "종류", "취소", "메모", "돌려받음", "할부"].join(",")]
   const kinds = { pay: "결제", out: "출금", in: "입금" }
   for (const t of sorted) {
     if (!!t.biz !== biz) continue
-    rows.push([dayKey(t.ts), hhmm(t.ts), q(t.m), t.amt, q(t.cat || (needsCat(t) ? "미분류" : "")), q(acctName(t.acct) || t.src), kinds[t.kind] || t.kind, t.cx ? "취소" : "", q(t.memo)].join(","))
+    rows.push([dayKey(t.ts), hhmm(t.ts), q(t.m), t.amt, q(t.cat || (needsCat(t) ? "미분류" : "")), q(acctName(t.acct) || t.src), kinds[t.kind] || t.kind, t.cx ? "취소" : "", q(t.memo), t.back || "", t.inst ? t.inst + "개월" : ""].join(","))
   }
   return rows.join("\n")
 }
@@ -907,13 +1042,20 @@ const cleanItems = (list) => (Array.isArray(list) ? list : []).map((it) => ({ n:
 async function handleUI(data, msg) {
   const find = (id) => data.tx.find((t) => t.id === id)
   const num = (v) => Math.max(0, Math.round(Number(String(v === undefined || v === null ? "" : v).replace(/[^\d.]/g, "")) || 0))
+  // '나눠 낸 돈 받음'으로 이어 둔 입금을 풀 때: 그 결제에서 깎았던 만큼 되돌립니다
+  const unlink = (inc) => {
+    const p = inc && inc.for ? find(inc.for) : null
+    if (p) { p.backIn = Math.max(0, (p.backIn || 0) - inc.amt); p.back = Math.min(p.back || 0, p.backIn); if (!p.back) delete p.back; if (!p.backIn) delete p.backIn }
+    if (inc) delete inc.for
+  }
   switch (msg.type) {
     case "seen": { await clearAsk(msg.id); return "" }
     case "setcat": {
       const t = find(msg.id); if (!t) return "항목을 찾지 못했어요"
+      if (t.for) unlink(t)
       t.cat = msg.cat || ""; delete t.auto
       if (msg.memo !== undefined) t.memo = String(msg.memo || "").slice(0, 100)
-      if (t.biz && t.cat === BUY && msg.items) t.items = cleanItems(msg.items)
+      if (hasItems(t) && msg.items) t.items = cleanItems(msg.items)
       learnTx(data, t)
       Store.save(data); await clearAsk(t.id)
       return t.m + " → " + (t.cat === EXCLUDE ? (t.kind === "in" ? "수입 아님" : "지출 아님") : t.cat || "미분류")
@@ -923,7 +1065,29 @@ async function handleUI(data, msg) {
       t.items = cleanItems(msg.items)
       if (msg.memo !== undefined) t.memo = String(msg.memo || "").slice(0, 100)
       Store.save(data)
-      return t.items.length ? "품목을 적었어요" : "품목을 비웠어요"
+      await clearAsk(t.id)
+      const word = t.cat === BUY ? "품목" : "상품"
+      return t.items.length ? word + "을 적었어요" : word + "을 비웠어요"
+    }
+    // 나눠 낸 결제: 돌려받은(받을) 돈을 적으면 내 몫만 지출로 셉니다
+    case "split": {
+      const t = find(msg.id); if (!t || t.biz || t.kind === "in") return "항목을 찾지 못했어요"
+      const back = Math.min(t.amt, num(msg.back))
+      if (back) t.back = back; else { delete t.back; delete t.backIn }
+      Store.save(data); await clearAsk(t.id)
+      return back ? "내 몫 " + won(net(t)) + "원만 지출로 잡았어요" : "나눠 낸 표시를 지웠어요"
+    }
+    // 들어온 돈이 '나눠 낸 돈을 받은 것'일 때: 그 결제의 지출을 깎고, 이 입금은 수입에서 뺍니다
+    case "linkin": {
+      const inc = find(msg.id), p = find(msg.to)
+      if (!inc || !p || inc.kind !== "in" || inc.biz || p.biz || p.kind === "in") return "항목을 찾지 못했어요"
+      if (inc.for) unlink(inc)
+      p.backIn = (p.backIn || 0) + inc.amt
+      p.back = Math.min(p.amt, Math.max(p.back || 0, p.backIn))
+      inc.cat = EXCLUDE; inc.for = p.id; delete inc.auto
+      if (!inc.memo) inc.memo = cut(p.m, 16) + " 나눠 낸 돈"
+      Store.save(data); await clearAsk(inc.id)
+      return cut(p.m, 12) + " 지출에서 " + won(Math.min(inc.amt, p.amt)) + "원을 뺐어요"
     }
     case "memo": {
       const t = find(msg.id); if (!t) return ""
@@ -947,7 +1111,14 @@ async function handleUI(data, msg) {
       if (!t.biz && t.kind === "in" && t.cat !== EXCLUDE) t.cat = ""
       if (Number(f.ts)) t.ts = Number(f.ts)
       t.memo = String(f.memo || "").slice(0, 100)
-      if (t.biz && t.cat === BUY && f.items) t.items = cleanItems(f.items)
+      if (hasItems(t) && f.items) t.items = cleanItems(f.items)
+      if (t.for && t.cat !== EXCLUDE) unlink(t)
+      if (t.biz || t.kind === "in") { delete t.back; delete t.backIn; delete t.inst }
+      else {
+        if (f.back !== undefined) { const b = Math.min(amt, num(f.back)); if (b) t.back = b; else { delete t.back; delete t.backIn } }
+        if (t.back > amt) t.back = amt
+        if (f.inst !== undefined) { const mo = Math.round(Number(f.inst) || 0); if (mo >= 2 && mo <= 60) t.inst = mo; else delete t.inst }
+      }
       delete t.auto
       if (t.cat && (isNew || t.cat !== before)) learnTx(data, t)
       if (f.fixed && !t.biz && t.kind !== "in") {
@@ -961,6 +1132,8 @@ async function handleUI(data, msg) {
     }
     case "del": {
       const i = data.tx.findIndex((t) => t.id === msg.id); if (i < 0) return ""
+      if (data.tx[i].for) unlink(data.tx[i])
+      for (const x of data.tx) if (x.for === msg.id) delete x.for
       data.tx.splice(i, 1); Store.save(data); await clearAsk(msg.id)
       return "삭제했어요"
     }
@@ -1006,7 +1179,10 @@ async function handleUI(data, msg) {
       const a = data.accts.find((x) => x.k === msg.k); if (!a) return ""
       if (msg.name !== undefined) a.name = cut(String(msg.name).trim() || a.k, 16)
       if (msg.biz !== undefined && !!msg.biz !== !!a.biz) setAcctBiz(data, a.k, !!msg.biz)
+      // 카드 결제일(매달 며칠에 빠져나가는지)
+      if (msg.payday !== undefined) { const day = Math.round(Number(msg.payday) || 0); if (day >= 1 && day <= 31) a.payday = day; else delete a.payday }
       Store.save(data)
+      if (msg.payday !== undefined) return a.payday ? a.name + " 결제일을 매달 " + a.payday + "일로 적었어요" : a.name + " 결제일을 지웠어요"
       return a.name + " → " + (a.biz ? "사업" : "개인") + " 계좌"
     }
     case "addacct": {
@@ -1167,7 +1343,7 @@ async function main() {
     const data = await Store.load()
     const toast = await handleUI(data, { type: "setcat", id: q.id, cat: q.cat || "" })
     const t = data.tx.find((x) => x.id === q.id)
-    return runApp({ toast, tab: "home", space: t && t.biz ? "b" : "p", sheet: t && t.biz && t.cat === BUY ? t.id : "" })
+    return runApp({ toast, tab: "home", space: t && t.biz ? "b" : "p", sheet: t && hasItems(t) ? t.id : "" })
   }
   if ((q.act === "sheet" || q.act === "pick") && q.id) return runApp({ sheet: q.id })
   if (q.act === "update") { const r = await selfUpdate(); return runApp({ toast: r, tab: "set" }) }
@@ -1213,7 +1389,7 @@ async function main() {
 
 // @@RUN@@ (빌드할 때 이 줄 위에 화면 HTML 과 그림이 들어갑니다)
 if (typeof __GAGYEBU_TEST__ !== "undefined") {
-  module.exports = { bizMoney, parseNotice, ingest, reread, tidy, categorize, categorizeBiz, learn, learnTx, recurring, insight, maenunLines, setAcctBiz, scheduleReminders, notifyTx, buildWidget, defaultData, migrate, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, isOut, isIn, needsCat, uncategorized, EXCLUDE, UNKNOWN, BUY }
+  module.exports = { bizMoney, parseNotice, ingest, reread, tidy, categorize, categorizeBiz, learn, learnTx, recurring, insight, maenunLines, setAcctBiz, scheduleReminders, notifyTx, buildWidget, defaultData, migrate, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, isOut, isIn, needsCat, uncategorized, pace, quietDays, net, sumAmt, hasItems, spendOnDay, EXCLUDE, UNKNOWN, BUY, SALE, PAYBACK, COLORS, VERSION }
 } else {
   try { await main() } catch (e) {
     try { trail("결과: 오류: " + (e && e.message ? e.message : e)) } catch (e2) {}

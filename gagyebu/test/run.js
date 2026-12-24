@@ -177,7 +177,7 @@ async function main() {
   await api.handleUI(g, { type: "setcat", id: r.tx.id, cat: "문화", memo: "전시" })
   eq("budget left + memo", [api.insight(g, r.tx, t0 + 60000), r.tx.memo], [{ text: "이번 달 예산 339,464원 남았어요", mood: "pleased" }, "전시"])
   const lines = api.maenunLines(g, t0 + 60000, false).map((x) => x.text)
-  eq("home lines", [lines[0], lines[1], lines[2]], ["오늘 2건, 25,500원 썼어요", "이번 달 예산 339,464원 남았어요", "하루 42,400원씩 쓰면 딱 맞아요"])
+  eq("home lines", [lines[0], lines[1], lines[2]], ["오늘 2건, 25,500원 썼어요", "이번 달 예산 339,464원 남았어요", "오늘 20,100원 더 써도 돼요"])
   eq("empty lines", api.maenunLines(api.defaultData(), t0, false), [{ text: "오늘은 아직 안 썼어요", mood: "rest" }])
 
   // ----- 고정 지출 -----
@@ -222,7 +222,7 @@ async function main() {
   await api.handleUI(u, { type: "setopt", theme: "dark" })
   eq("theme", u.set.theme, "dark")
   const vs = api.viewState(u, { sheet: u.tx[0].id })
-  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.0.4", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
+  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.1.0", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
   // 백업: 복사 → 되돌리기
   await api.handleUI(u, { type: "copybackup" })
   const backup = env0.pasteboard
@@ -248,8 +248,71 @@ async function main() {
   const wm = api.buildWidget(g, "medium", t0 + 60000)
   // 매눈이 위젯의 주인공: 작은 위젯 폭의 대부분을 차지하는 큰 그림
   const eye = (w) => { const all = (n) => [n].concat((n.children || []).flatMap(all)); return all(w).find((n) => n.type === "image" && n.image && n.image.png !== undefined) }
-  eq("widget eyes are big", [eye(api.buildWidget(g, "small", t0)).imageSize.width >= 110, eye(wm).imageSize.width >= 110, eye(api.buildWidget(g, "large", t0)).imageSize.width >= 140], [true, true, true])
-  eq("widget medium words", [texts(wm).some((x) => /^오늘 쓴 돈 · \d+건$/.test(x)), texts(wm).includes("25,500원"), texts(wm).includes("남은 예산 339,464원"), kinds(wm).filter((k) => k === "image").length], [true, true, true, 3])
+  eq("widget eyes are big", [eye(api.buildWidget(g, "small", t0)).imageSize.width >= 100, eye(wm).imageSize.width >= 100, eye(api.buildWidget(g, "large", t0)).imageSize.width >= 120], [true, true, true])
+  eq("widget medium words", ["오늘 쓴 돈", "25,500원", "어제보다 10,500원 더 썼어요", "32%", "남은 예산 339,464원"].map((x) => texts(wm).includes(x)).concat([kinds(wm).filter((k) => k === "image").length]), [true, true, true, true, true, 1])
+  // 예산 고리는 그림으로 그려서 깔고, 이번 주는 막대 일곱 개
+  const allN = (n) => [n].concat((n.children || []).flatMap(allN))
+  const ring = allN(wm).find((n) => n.backgroundImage && n.backgroundImage.draw)
+  eq("widget medium draws the budget ring", [!!ring, ring.backgroundImage.draw.ops.length > 20, ring.size.width], [true, true, 92])
+  const bars = (w) => allN(w).filter((n) => n.type === "stack" && n.size && n.size.width !== 11 && n.size.height < 60 && n.cornerRadius && n.backgroundColor && !(n.children || []).length)
+  const wsm = api.buildWidget(g, "small", t0 + 60000)
+  eq("widget small: seven bars for the week, today is the tallest", [bars(wsm).length, Math.max(...bars(wsm).map((b) => b.size.height)) === bars(wsm)[3].size.height, !!bars(wsm)[3].backgroundGradient, bars(wsm)[4].size.height], [7, true, true, 4])
+  const wl = api.buildWidget(g, "large", t0 + 60000)
+  eq("widget large words", ["이번 달", "160,536원", "25,500원", "처음가는가게", "7,000", "목"].map((x) => texts(wl).includes(x)).concat([bars(wl).length]), [true, true, true, true, true, true, 7])
+  // 예산을 넘으면 붉은 바탕과 경고 한 줄, 며칠째 안 쓰면 푸른 바탕과 며칠째인지
+  const gOver = JSON.parse(JSON.stringify(g)); gOver.budget = { total: 100000, cats: {} }
+  const wo = api.buildWidget(gOver, "small", t0 + 60000)
+  eq("widget over budget", [texts(wo).includes("예산 60,536원 넘음"), wo.backgroundColor.hex, wo.backgroundColor.dark, bars(wo).length], [true, "#FFE9EF", "#2B121C", 0])
+  const wq = api.buildWidget(g, "small", t0 + 3 * DAY)
+  const wom = api.buildWidget(gOver, "medium", t0 + 60000)
+  eq("widget over budget, medium", ["예산을 60,536원 넘었어요", "161%", "한 달 예산 100,000원"].map((x) => texts(wom).includes(x)), [true, true, true])
+  eq("widget quiet days", [api.quietDays(g, t0 + 3 * DAY), api.quietDays(g, t0 + 60000), texts(wq).includes("3일째 안 쓰는 중"), wq.backgroundColor.hex], [3, 0, true, "#E4F8EF"])
+  const gUnc = JSON.parse(JSON.stringify(g)); api.ingest(gUnc, "출금 3,300원\n체크카드(1234) | 모르는곳", t0 + 120000)
+  eq("widget asks to sort", texts(api.buildWidget(gUnc, "large", t0 + 180000)).includes("미분류 1건 · 눌러서 분류"), true)
+  eq("widget without a budget shows the week", [texts(api.buildWidget(api.defaultData(), "medium", t0)).includes("이번 주"), bars(api.buildWidget(api.defaultData(), "medium", t0)).length], [true, 7])
+
+  // ----- 오늘 더 써도 되는 돈 / 월말 예상 -----
+  const pc = api.pace(g, t0 + 60000)
+  eq("pace", [pc.used, pc.today, pc.yest, pc.total, pc.due, pc.daysLeft, pc.day, pc.left, pc.monthLeft, pc.forecast], [160536, 25500, 15000, 500000, 0, 8, 45600, 20100, 339464, 207000])
+  // 곧 나갈 고정 지출은 미리 빼 두고, 월말 예상에는 더합니다
+  const gf = JSON.parse(JSON.stringify(g))
+  for (const mo of [9, 10]) api.ingest(gf, "출금 500,000원\n입출금통장(1234) → 월세집주인", new Date(2026, mo, 28, 9).getTime())
+  const pf = api.pace(gf, t0 + 60000)
+  eq("pace keeps fixed costs aside", [pf.due, pf.day, pf.left, pf.forecast], [500000, 0, -25500, 707000])
+  eq("pace without a budget", [api.pace(api.defaultData(), t0).day, api.pace(api.defaultData(), t0).left, api.pace(api.defaultData(), t0).forecast], [0, 0, 0])
+
+  // ----- 나눠 낸 돈 -----
+  const sp = api.defaultData()
+  const dinner = api.ingest(sp, "체크카드 결제 40,000원\n체크카드(1234) | 파스타 부오노", t0).tx
+  await api.handleUI(sp, { type: "setcat", id: dinner.id, cat: "데이트" })
+  eq("split", [await api.handleUI(sp, { type: "split", id: dinner.id, back: "20,000" }), dinner.back, api.net(dinner), api.pace(sp, t0 + 1000).used, api.sumAmt(api.spendOnDay(sp, "2026-12-24"))], ["내 몫 20,000원만 지출로 잡았어요", 20000, 20000, 20000, 20000])
+  eq("split cannot exceed the payment", [await api.handleUI(sp, { type: "split", id: dinner.id, back: 999999 }), dinner.back, api.net(dinner)], ["내 몫 0원만 지출로 잡았어요", 40000, 0])
+  eq("split cleared", [await api.handleUI(sp, { type: "split", id: dinner.id, back: 0 }), dinner.back, api.net(dinner)], ["나눠 낸 표시를 지웠어요", undefined, 40000])
+  // 친구가 보낸 돈을 그 결제에 이으면: 지출이 줄고, 그 입금은 수입에서 빠집니다
+  const friend = api.ingest(sp, "입금 20,000원\n김하늘 → 입출금통장(1234)", t0 + 3600000).tx
+  eq("link income to a payment", [await api.handleUI(sp, { type: "linkin", id: friend.id, to: dinner.id }), dinner.back, dinner.backIn, friend.cat, friend.for, api.isIn(friend), api.viewState(sp).tx.find((x) => x.id === dinner.id).back], ["파스타 부오노 지출에서 20,000원을 뺐어요", 20000, 20000, api.EXCLUDE, dinner.id, false, 20000])
+  await api.handleUI(sp, { type: "setcat", id: friend.id, cat: "" })
+  eq("unlink when the income is put back", [dinner.back, dinner.backIn, friend.for, api.isIn(friend)], [undefined, undefined, undefined, true])
+  await api.handleUI(sp, { type: "linkin", id: friend.id, to: dinner.id })
+  await api.handleUI(sp, { type: "del", id: friend.id })
+  eq("unlink when the income is deleted", [dinner.back, sp.tx.length], [undefined, 1])
+  await api.handleUI(sp, { type: "save", tx: { id: dinner.id, amt: 40000, m: "파스타 부오노", cat: "데이트", kind: "pay", biz: false, ts: t0, memo: "", items: [], back: 10000, inst: 3 } })
+  eq("edit saves split and instalments", [dinner.back, dinner.inst, api.toCSV(sp, "personal").split("\n")[0].endsWith("메모,돌려받음,할부"), api.toCSV(sp, "personal").split("\n")[1].endsWith(",10000,3개월")], [10000, 3, true, true])
+
+  // ----- 카드 누적 / 할부 / 결제일 -----
+  const cd = api.defaultData()
+  const c1 = api.ingest(cd, "NH카드1*2*승인 홍*동 120,000원 03개월 12/24 12:34 하늘가전 총누적523,400원", t0)
+  eq("card running total and instalments", [c1.tx.inst, cd.accts[0].cum, api.parseNotice("NH pay\n[NH카드] 승인 4,500원 일시불 메가커피 역삼점").inst, api.parseNotice("NH pay\n[NH카드] 승인 4,500원 일시불 메가커피 역삼점").cum], [3, 523400, undefined, undefined])
+  api.ingest(cd, "NH카드1*2*승인 홍*동 4,500원 일시불 12/24 13:00 메가커피 총누적527,900원", t0 + 60000)
+  eq("card total follows the newest alert", cd.accts[0].cum, 527900)
+  eq("card payday", [await api.handleUI(cd, { type: "setacct", k: cd.accts[0].k, payday: "14" }), cd.accts[0].payday, await api.handleUI(cd, { type: "setacct", k: cd.accts[0].k, payday: 0 }), cd.accts[0].payday, api.viewState(cd).accts[0].cum], [cd.accts[0].name + " 결제일을 매달 14일로 적었어요", 14, cd.accts[0].name + " 결제일을 지웠어요", undefined, 527900])
+
+  // ----- 상품별 이익에 쓰는 품목: 매입뿐 아니라 정산·페이백에도 적습니다 -----
+  const bz = api.defaultData()
+  await api.handleUI(bz, { type: "addacct", k: "5678", biz: true })
+  const sale = api.ingest(bz, "입금 1,200,000원\n쿠팡 → 개인사업자통장(5678)", t0).tx
+  await api.handleUI(bz, { type: "setcat", id: sale.id, cat: api.SALE })
+  eq("items on a settlement", [api.hasItems(sale), await api.handleUI(bz, { type: "setitems", id: sale.id, items: [{ n: "실리콘 주걱", q: "120", a: "" }] }), sale.items, api.insight(bz, api.ingest(bz, "입금 300,000원\n쿠팡 → 개인사업자통장(5678)", t0 + 60000).tx, t0 + 60000).text !== ""], [true, "상품을 적었어요", [{ n: "실리콘 주걱", q: 120 }], true])
 
   // ----- 실제 실행 흐름 -----
   const dir = tmp()
@@ -323,7 +386,7 @@ async function main() {
     present() { return new Promise((res) => setTimeout(res, 400)) }
   }
   env = await run({ dir, config: { runsInApp: true }, WebView: SilentView })
-  eq("screen that never says hello: explains with the steps", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env.alerts[0] ? env.alerts[0].message : ""), /화면을 띄움/.test(env.alerts[0] ? env.alerts[0].message : ""), /버전 2\.0\.4/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [1, "가계부 화면을 띄우지 못했어요", true, true, true, true])
+  eq("screen that never says hello: explains with the steps", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env.alerts[0] ? env.alerts[0].message : ""), /화면을 띄움/.test(env.alerts[0] ? env.alerts[0].message : ""), /버전 2\.1\.0/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [1, "가계부 화면을 띄우지 못했어요", true, true, true, true])
   // 띄우기가 곧바로 끝나 버리는 경우(띄우지 못함): 조용히 끝나지 않고 알려 줍니다
   class FlopView {
     async loadHTML() {}

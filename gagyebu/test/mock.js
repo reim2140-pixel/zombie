@@ -9,6 +9,19 @@ class Color {
 }
 const Font = new Proxy({}, { get: (_, name) => (size) => ({ name: String(name), size: size || 13 }) })
 class Size { constructor(w, h) { this.width = w; this.height = h } }
+class Point { constructor(x, y) { this.x = x; this.y = y } }
+class Rect { constructor(x, y, w, h) { this.x = x; this.y = y; this.width = w; this.height = h } }
+class Path { constructor() { this.lines = [] } addLines(pts) { if (!Array.isArray(pts) || pts.length < 2) throw new Error("addLines needs points"); this.lines.push(pts.map((q) => [q.x, q.y])) } }
+class LinearGradient { constructor() { this.colors = []; this.locations = []; this.startPoint = null; this.endPoint = null } }
+// 그림 그리기: 그린 것을 적어 두었다가 미리보기에서 SVG 로 보여 줍니다
+class DrawContext {
+  constructor() { this.size = new Size(0, 0); this.opaque = true; this.respectScreenScale = false; this.ops = []; this.path = null; this.stroke = null; this.fillC = null; this.lw = 1 }
+  setStrokeColor(c) { this.stroke = c } setFillColor(c) { this.fillC = c } setLineWidth(n) { this.lw = n }
+  addPath(p) { this.path = p }
+  strokePath() { for (const l of this.path.lines) this.ops.push({ t: "line", pts: l, c: this.stroke, lw: this.lw }) }
+  fillEllipse(r) { this.ops.push({ t: "dot", r, c: this.fillC }) }
+  getImage() { return { draw: { w: this.size.width, h: this.size.height, ops: this.ops } } }
+}
 class WText {
   constructor(text) { this.type = "text"; this.text = text; this.lineLimit = 0; this.align = "left" }
   leftAlignText() { this.align = "left" } centerAlignText() { this.align = "center" } rightAlignText() { this.align = "right" }
@@ -73,7 +86,7 @@ function makeEnv(opts) {
     FileManager: { local: () => fm, iCloud: () => fm },
     // 시험에서는 시계를 200배 빠르게 돌립니다. 진짜 브라우저로 보는 시험(realTimers)만 제 속도로 돕니다.
     Timer: { schedule: (ms, repeats, cb) => { const t = setTimeout(cb, opts.realTimers ? ms : Math.max(1, ms / 200)); if (opts.realTimers && t.unref) t.unref(); return t } },
-    Notification, Alert, Request, Color, Font, Size, ListWidget,
+    Notification, Alert, Request, Color, Font, Size, Point, Rect, Path, LinearGradient, DrawContext, ListWidget,
     SFSymbol: { named: (name) => ({ name, applyFont() {}, image: { sf: name } }) },
     Data: { fromBase64String: (s) => ({ b64: s }) },
     Image: { fromData: (d) => ({ png: d.b64 }) },
@@ -124,8 +137,16 @@ function widgetHTML(w, width, height, dark) {
     }
     const p = n.padding || [0, 0, 0, 0]
     const size = n.size ? (n.size.width ? `width:${n.size.width}px;flex:none;` : "") + (n.size.height ? `height:${n.size.height}px;` : "") : ""
+    const rgba = (c) => { const h = col(c, "#888"), v = parseInt(h.slice(1), 16); return `rgba(${v >> 16},${(v >> 8) & 255},${v & 255},${c.alpha === undefined ? 1 : c.alpha})` }
+    let look = (n.backgroundGradient ? `background:linear-gradient(180deg,${n.backgroundGradient.colors.map((c) => col(c)).join(",")});` : n.backgroundColor ? `background:${col(n.backgroundColor)};` : "") + (n.cornerRadius ? `border-radius:${n.cornerRadius}px;` : "")
+    let under = ""
+    if (n.backgroundImage && n.backgroundImage.draw) {
+      const d = n.backgroundImage.draw
+      under = `<svg width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}" style="position:absolute;left:0;top:0">` + d.ops.map((o) => o.t === "line" ? `<polyline points="${o.pts.map((q) => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ")}" fill="none" stroke="${rgba(o.c)}" stroke-width="${o.lw}"></polyline>` : `<ellipse cx="${o.r.x + o.r.width / 2}" cy="${o.r.y + o.r.height / 2}" rx="${o.r.width / 2}" ry="${o.r.height / 2}" fill="${rgba(o.c)}"></ellipse>`).join("") + "</svg>"
+      look += "position:relative;"
+    }
     const align = n.dir === "h" ? { top: "flex-start", center: "center", bottom: "flex-end" }[n.alignC] : "stretch"
-    return `<div style="display:flex;flex-direction:${n.dir === "h" ? "row" : "column"};gap:${n.spacing || 0}px;align-items:${align};padding:${p[0]}px ${p[3]}px ${p[2]}px ${p[1]}px;${size}${parentDir === "h" && !n.size ? "flex:1 1 auto;min-width:0;" : ""}${parentDir === "v" ? "align-self:stretch;" : ""}">${n.children.map((c) => node(c, n.dir)).join("")}</div>`
+    return `<div style="display:flex;flex-direction:${n.dir === "h" ? "row" : "column"};gap:${n.spacing || 0}px;align-items:${align};padding:${p[0]}px ${p[3]}px ${p[2]}px ${p[1]}px;${size}${parentDir === "h" && !n.size ? "flex:1 1 auto;min-width:0;" : ""}${parentDir === "v" && !(n.size && n.size.width) ? "align-self:stretch;" : ""}${look}">${under}${under ? `<div style="position:relative;flex:1;display:flex;flex-direction:${n.dir === "h" ? "row" : "column"}">${n.children.map((c) => node(c, n.dir)).join("")}</div>` : n.children.map((c) => node(c, n.dir)).join("")}</div>`
   }
   return `<div style="width:${width}px;height:${height}px;border-radius:22px;overflow:hidden;background:${col(w.backgroundColor, dark ? "#191919" : "#fff")};display:flex;flex-direction:column;font-family:-apple-system,'Noto Sans KR','Noto Sans CJK KR',sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.18)"><div style="flex:1;display:flex;flex-direction:column;min-height:0">${node(Object.assign(Object.create(Object.getPrototypeOf(w)), w, { size: null }), "v").replace('style="', 'style="flex:1;')}</div></div>`
 }
