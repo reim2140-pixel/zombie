@@ -89,7 +89,7 @@ function defaultData() {
   return {
     v: 2, tx: [], rules: {}, brules: {},
     cats: DEFAULT_CATS.map((c) => Object.assign({}, c)), bcats: DEFAULT_BCATS.map((c) => Object.assign({}, c)),
-    accts: [], budget: { total: 0, cats: {} }, fixed: { on: {}, off: {} },
+    accts: [], budget: { total: 0, cats: {} }, fixed: { on: {}, off: {} }, biz: { start: 0, startTs: 0 },
     set: { theme: "auto", weekly: true, monthly: true, remind: true }, log: [], backupAt: 0, backupWhere: "",
   }
 }
@@ -108,7 +108,7 @@ function migrate(d) {
     const at = d.cats.findIndex((c) => c.n === "생활")
     d.cats.splice(at < 0 ? d.cats.length : at + 1, 0, { n: "주거", i: "home", c: "cyan" })
   }
-  for (const k of ["budget", "fixed", "set"]) d[k] = Object.assign({}, base[k], d[k])
+  for (const k of ["budget", "fixed", "set", "biz"]) d[k] = Object.assign({}, base[k], d[k])
   d.budget.cats = d.budget.cats || {}
   d.fixed.on = d.fixed.on || {}; d.fixed.off = d.fixed.off || {}
   delete d.bypass; delete d.held
@@ -188,6 +188,7 @@ const RE_SKIP = /인증\s*(번호|코드)|일회용|OTP|\(광고\)|\[광고\]|�
 const RE_BAL = /(거래\s*후\s*잔액|잔여\s*잔액|잔여\s*한도|이용\s*한도|잔액|출금\s*가능\s*금액|총\s*누적|누적|이용\s*가능)\s*[:：]?\s*-?[\d,]+\s*원?/g
 const RE_ACCT = /(입출금통장|입출금계좌|모임통장|개인사업자통장|사업자통장|저금통|세이프박스|통장|계좌|체크카드|신용카드|카드)\s*(\([^)]*\)|\[[^\]]*\])?\s*$/
 const RE_AMT = /([\d,]*\d)\s*원/g
+const RE_BALNUM = /(?:거래\s*후\s*잔액|잔여\s*잔액|잔액)\s*[:：]?\s*(-?[\d,]*\d)\s*원?/
 
 function detectKind(text) {
   const t = text.replace(/입출금|출금\s*가능\s*금액/g, "")
@@ -265,7 +266,10 @@ function parseNotice(raw) {
   if (!amt) return { ok: false, why: "금액 없음" }
   const merchant = extractMerchant(text, kind) || UNKNOWN
   const src = detectSrc(text)
-  return { ok: true, kind, amt, merchant, src, acct: detectAcct(text, src) }
+  const out = { ok: true, kind, amt, merchant, src, acct: detectAcct(text, src) }
+  const b = text.match(RE_BALNUM)
+  if (b) out.bal = parseInt(b[1].replace(/,/g, ""), 10)
+  return out
 }
 
 // 알림 한 건을 가계부에 반영합니다.
@@ -282,7 +286,7 @@ function ingest(data, raw, now) {
   const biz = ac.biz ? 1 : 0
   const same = (t) => (t.biz ? 1 : 0) === biz
   const tag = biz ? "[사업] " : ""
-  const mk = (kind) => { const t = { id: newId(now), ts: now, amt: p.amt, m: p.merchant, cat: "", src: p.src, acct: ac.k, kind }; if (biz) t.biz = 1; return t }
+  const mk = (kind) => { const t = { id: newId(now), ts: now, amt: p.amt, m: p.merchant, cat: "", src: p.src, acct: ac.k, kind }; if (biz) t.biz = 1; if (typeof p.bal === "number") t.bal = p.bal; return t }
 
   if (p.kind === "cancel") {
     const key = norm(p.merchant)
@@ -375,12 +379,31 @@ const bizMonth = (data, ym) => {
   const inn = sumAmt(list.filter(isIn)), out = sumAmt(list.filter(isOut))
   return { inn, out, net: inn - out }
 }
+// 사업 자금: 시작 금액(설정에서 적음)에서 들어온 돈은 더하고 나간 돈은 뺀 값.
+// 알림에 잔액이 적혀 있으면(사업 계좌가 하나일 때) 그 숫자를 그대로 써서 실제 통장과 어긋나지 않게 합니다.
+function bizMoney(data) {
+  const b = data.biz || {}
+  const since = b.startTs || 0
+  const list = data.tx.filter((t) => t.biz && !t.cx && t.ts >= since).sort((x, y) => x.ts - y.ts)
+  const accts = {}
+  for (const t of list) if (t.src !== "직접") accts[t.acct || ""] = 1
+  const one = Object.keys(accts).length <= 1
+  let v = b.start || 0
+  const pts = [{ ts: since, v }]
+  for (const t of list) {
+    v = typeof t.bal === "number" && (one || t.src === "직접") ? t.bal : v + (t.kind === "in" ? t.amt : -t.amt)
+    pts.push({ ts: t.ts, v })
+  }
+  return { set: !!since, start: b.start || 0, since, now: v, diff: v - (b.start || 0), pts: pts.slice(-150) }
+}
 // 결제 한 건에 대해 매눈이 해 줄 말.  mood: watch 지켜봄 / glare 경고 / pleased 만족 / rest 쉼
 function insight(data, t, now) {
   const ym = monthKey(t.ts)
   if (t.biz) {
     const b = bizMonth(data, ym)
     if (needsCat(t)) return { text: "어떤 돈인지 골라주세요", mood: "watch" }
+    const m = bizMoney(data)
+    if (m.set && t.ts >= m.since && !t.cx) return t.kind === "in" ? { text: "사업 자금이 " + won(m.now) + "원으로 늘었어요", mood: "pleased" } : { text: "사업 자금 " + won(m.now) + "원 남았어요", mood: m.now < m.start ? "watch" : "pleased" }
     if (t.cat === BUY && !(t.items && t.items.length)) return { text: "무엇을 몇 개 샀는지 적어주세요", mood: "watch" }
     if (t.kind === "in") return { text: "이번 달 들어온 돈 " + won(b.inn) + "원이에요", mood: "pleased" }
     return { text: "이번 달 사업으로 나간 돈 " + won(b.out) + "원이에요", mood: b.net < 0 ? "glare" : "watch" }
@@ -420,6 +443,8 @@ function maenunLines(data, now, biz) {
   const unc = uncategorized(data).filter((t) => !!t.biz === !!biz).length
   if (unc) out.push({ text: "분류 안 한 돈이 " + unc + "건 있어요", mood: "watch" })
   if (biz) {
+    const m = bizMoney(data)
+    if (m.set) out.unshift(m.diff >= 0 ? { text: "시작보다 " + won(m.diff) + "원 불었어요", mood: "pleased" } : { text: "시작보다 " + won(-m.diff) + "원 줄었어요", mood: "watch" })
     const b = bizMonth(data, ym)
     if (!b.inn && !b.out) out.push({ text: "이번 달 사업 내역이 아직 없어요", mood: "rest" })
     else {
@@ -428,6 +453,7 @@ function maenunLines(data, now, biz) {
     }
     const noItems = data.tx.filter((t) => t.biz && isOut(t) && t.cat === BUY && !(t.items && t.items.length)).length
     if (noItems) out.push({ text: "품목을 안 적은 매입이 " + noItems + "건 있어요", mood: "watch" })
+    if (!m.set) out.push({ text: "설정에서 사업 자금 시작 금액을 적어주세요", mood: "watch" })
     return out
   }
   const today = spendOnDay(data, dayKey(now))
@@ -754,11 +780,11 @@ function viewState(data, extra) {
   for (const t of recent.concat(uncategorized(data).slice(0, 30))) if (!tips[t.id]) tips[t.id] = insight(data, t, now)
   const s = {
     now, version: VERSION, exclude: EXCLUDE, unknown: UNKNOWN, buy: BUY, colors: COLORS, icons: Object.keys(SF),
-    cats: data.cats, bcats: data.bcats, rules: data.rules, brules: data.brules, accts: data.accts, budget: data.budget,
+    cats: data.cats, bcats: data.bcats, rules: data.rules, brules: data.brules, accts: data.accts, budget: data.budget, money: bizMoney(data),
     set: data.set, log: data.log, fixed: recurring(data, now), fixedOn: data.fixed.on, tips,
     lines: { p: maenunLines(data, now, false), b: maenunLines(data, now, true) },
     snaps: Store.snaps(), backupAt: data.backupAt || 0, backupWhere: data.backupWhere || "",
-    tx: data.tx.map((t) => ({ id: t.id, ts: t.ts, amt: t.amt, m: t.m, cat: t.cat || "", src: t.src || "", acct: t.acct || "", via: t.via || "", kind: t.kind, cx: t.cx || 0, memo: t.memo || "", biz: t.biz ? 1 : 0, items: t.items || [], auto: t.auto ? 1 : 0 })),
+    tx: data.tx.map((t) => ({ id: t.id, ts: t.ts, amt: t.amt, m: t.m, cat: t.cat || "", src: t.src || "", acct: t.acct || "", via: t.via || "", kind: t.kind, cx: t.cx || 0, memo: t.memo || "", biz: t.biz ? 1 : 0, items: t.items || [], auto: t.auto ? 1 : 0, bal: typeof t.bal === "number" ? t.bal : null })),
   }
   return Object.assign(s, extra || {})
 }
@@ -921,6 +947,23 @@ async function handleUI(data, msg) {
       data.accts = data.accts.filter((x) => x.k !== msg.k); Store.save(data)
       return "지웠어요"
     }
+    case "bizstart": {
+      const start = num(msg.start)
+      data.biz = { start, startTs: Number(msg.ts) || data.biz.startTs || Date.now() }
+      Store.save(data)
+      return "사업 자금을 " + won(start) + "원에서 시작해요"
+    }
+    case "bizsync": {
+      const m = bizMoney(data)
+      if (!m.set) return "먼저 시작 금액을 적어주세요"
+      const target = num(msg.bal)
+      const diff = target - m.now
+      if (!diff) return "이미 맞아요"
+      const now = Date.now()
+      data.tx.push({ id: newId(now), ts: now, amt: Math.abs(diff), m: "잔액 맞춤", cat: EXCLUDE, src: "직접", acct: "직접", kind: diff > 0 ? "in" : "out", biz: 1, bal: target })
+      Store.save(data)
+      return "사업 자금을 " + won(target) + "원으로 맞췄어요"
+    }
     case "setopt": {
       if (["auto", "dark", "light"].includes(msg.theme)) data.set.theme = msg.theme
       for (const k of ["weekly", "monthly", "remind"]) if (msg[k] !== undefined) data.set[k] = !!msg[k]
@@ -1037,7 +1080,7 @@ async function main() {
 
 // @@RUN@@ (빌드할 때 이 줄 위에 화면 HTML 과 그림이 들어갑니다)
 if (typeof __GAGYEBU_TEST__ !== "undefined") {
-  module.exports = { parseNotice, ingest, categorize, categorizeBiz, learn, learnTx, recurring, insight, maenunLines, setAcctBiz, scheduleReminders, notifyTx, buildWidget, defaultData, migrate, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, isOut, isIn, needsCat, uncategorized, EXCLUDE, UNKNOWN, BUY }
+  module.exports = { bizMoney, parseNotice, ingest, categorize, categorizeBiz, learn, learnTx, recurring, insight, maenunLines, setAcctBiz, scheduleReminders, notifyTx, buildWidget, defaultData, migrate, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, isOut, isIn, needsCat, uncategorized, EXCLUDE, UNKNOWN, BUY }
 } else {
   try { await main() } catch (e) {
     try { Script.setShortcutOutput("오류: " + (e && e.message ? e.message : e)) } catch (e2) {}
