@@ -222,7 +222,7 @@ async function main() {
   await api.handleUI(u, { type: "setopt", theme: "dark" })
   eq("theme", u.set.theme, "dark")
   const vs = api.viewState(u, { sheet: u.tx[0].id })
-  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.1.0", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
+  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.1.1", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
   // 백업: 복사 → 되돌리기
   await api.handleUI(u, { type: "copybackup" })
   const backup = env0.pasteboard
@@ -260,13 +260,23 @@ async function main() {
   const wl = api.buildWidget(g, "large", t0 + 60000)
   eq("widget large words", ["이번 달", "160,536원", "25,500원", "처음가는가게", "7,000", "목"].map((x) => texts(wl).includes(x)).concat([bars(wl).length]), [true, true, true, true, true, true, 7])
   // 예산을 넘으면 붉은 바탕과 경고 한 줄, 며칠째 안 쓰면 푸른 바탕과 며칠째인지
-  const gOver = JSON.parse(JSON.stringify(g)); gOver.budget = { total: 100000, cats: {} }
+  // 위젯 배경은 따로 고르지 않으면 늘 새까맣고(글자는 밝은 색 고정), '기본'으로 바꾸면 휴대폰 모드를 따르며 상태에 따라 물듭니다
+  const inks = (n) => allN(n).filter((x) => x.type === "text" && x.textColor).map((x) => x.textColor)
+  eq("widget background is black unless set otherwise", [wm.backgroundColor.hex, wm.backgroundColor.dark, inks(wm).every((c) => c.dark === undefined), inks(wm).some((c) => c.hex === "#F5F5FA"), api.defaultData().set.wbg], ["#000000", undefined, true, true, "black"])
+  const gOld = JSON.parse(JSON.stringify(g)); delete gOld.set.wbg
+  eq("widget background: data from before this setting is black too", api.buildWidget(gOld, "small", t0).backgroundColor.hex, "#000000")
+  const gAuto = JSON.parse(JSON.stringify(g)); gAuto.set.wbg = "auto"
+  const wa = api.buildWidget(gAuto, "medium", t0 + 60000)
+  eq("widget background 'auto' follows the phone", [wa.backgroundColor.hex, wa.backgroundColor.dark, inks(wa).some((c) => c.hex === "#100E1E" && c.dark === "#F5F5FA")], ["#FFFFFF", "#14141F", true])
+  eq("widget background setting saved", [await api.handleUI(gAuto, { type: "setopt", wbg: "black" }), gAuto.set.wbg, await api.handleUI(gAuto, { type: "setopt", wbg: "pink" }), gAuto.set.wbg], ["", "black", "", "black"])
+  gAuto.set.wbg = "auto"
+  const gOver = JSON.parse(JSON.stringify(gAuto)); gOver.budget = { total: 100000, cats: {} }
   const wo = api.buildWidget(gOver, "small", t0 + 60000)
   eq("widget over budget", [texts(wo).includes("예산 60,536원 넘음"), wo.backgroundColor.hex, wo.backgroundColor.dark, bars(wo).length], [true, "#FFE9EF", "#2B121C", 0])
-  const wq = api.buildWidget(g, "small", t0 + 3 * DAY)
+  const wq = api.buildWidget(gAuto, "small", t0 + 3 * DAY)
   const wom = api.buildWidget(gOver, "medium", t0 + 60000)
   eq("widget over budget, medium", ["예산을 60,536원 넘었어요", "161%", "한 달 예산 100,000원"].map((x) => texts(wom).includes(x)), [true, true, true])
-  eq("widget quiet days", [api.quietDays(g, t0 + 3 * DAY), api.quietDays(g, t0 + 60000), texts(wq).includes("3일째 안 쓰는 중"), wq.backgroundColor.hex], [3, 0, true, "#E4F8EF"])
+  eq("widget quiet days", [api.quietDays(g, t0 + 3 * DAY), api.quietDays(g, t0 + 60000), texts(wq).includes("3일째 안 쓰는 중"), wq.backgroundColor.hex, api.buildWidget(g, "small", t0 + 3 * DAY).backgroundColor.hex], [3, 0, true, "#E4F8EF", "#000000"])
   const gUnc = JSON.parse(JSON.stringify(g)); api.ingest(gUnc, "출금 3,300원\n체크카드(1234) | 모르는곳", t0 + 120000)
   eq("widget asks to sort", texts(api.buildWidget(gUnc, "large", t0 + 180000)).includes("미분류 1건 · 눌러서 분류"), true)
   eq("widget without a budget shows the week", [texts(api.buildWidget(api.defaultData(), "medium", t0)).includes("이번 주"), bars(api.buildWidget(api.defaultData(), "medium", t0)).length], [true, 7])
@@ -386,7 +396,7 @@ async function main() {
     present() { return new Promise((res) => setTimeout(res, 400)) }
   }
   env = await run({ dir, config: { runsInApp: true }, WebView: SilentView })
-  eq("screen that never says hello: explains with the steps", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env.alerts[0] ? env.alerts[0].message : ""), /화면을 띄움/.test(env.alerts[0] ? env.alerts[0].message : ""), /버전 2\.1\.0/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [1, "가계부 화면을 띄우지 못했어요", true, true, true, true])
+  eq("screen that never says hello: explains with the steps", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env.alerts[0] ? env.alerts[0].message : ""), /화면을 띄움/.test(env.alerts[0] ? env.alerts[0].message : ""), /버전 2\.1\.1/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [1, "가계부 화면을 띄우지 못했어요", true, true, true, true])
   // 띄우기가 곧바로 끝나 버리는 경우(띄우지 못함): 조용히 끝나지 않고 알려 줍니다
   class FlopView {
     async loadHTML() {}

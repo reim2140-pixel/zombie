@@ -862,7 +862,9 @@ function setView(){
   var b = D.budget, m = D.money, st = D.set;
   var cats = D.cats.filter(function(c){ return S.budAll || b.cats[c.n]; });
   var h = '<div class="top"><h1 style="font-size:26px;font-weight:800;letter-spacing:-.02em;padding:0 4px">설정</h1></div>';
-  h += '<section class="box" style="margin-top:8px"><h2>화면 모드</h2><div style="display:flex">' + seg("theme", [["auto","자동"],["dark","다크"],["light","화이트"]], st.theme) + '</div></section>';
+  h += '<section class="box" style="margin-top:8px"><h2>화면 모드</h2><div style="display:flex">' + seg("theme", [["auto","자동"],["dark","다크"],["light","화이트"]], st.theme) + '</div>' +
+    '<h2 style="margin-top:18px">위젯 배경</h2><div style="display:flex">' + seg("wbg", [["black","검정"],["auto","기본"]], st.wbg === "auto" ? "auto" : "black") + '</div>' +
+    '<div class="note">‘기본’은 휴대폰 모드를 따라가고, 예산을 넘으면 붉게 · 안 쓴 날은 푸르게 물들어요. 바꾸면 위젯은 몇 분 뒤에 바뀌어요.</div></section>';
   h += '<section class="box" id="budget"><h2>예산</h2><div class="line"><b>한 달 총 예산</b>' + money("b-total", b.total, "한 달 총 예산") + '</div>' +
     cats.map(function(c, i){ return '<div class="line">' + chip(c, "sm") + '<b>' + esc(c.n) + '</b>' + money("b-c" + i, b.cats[c.n], c.n + " 예산", ' data-cat="' + esc(c.n) + '"') + '</div>'; }).join("") +
     (S.budAll ? "" : '<button class="link" data-act="budall">+ 카테고리 예산 추가</button>') + '<div class="btns"><button class="b p" data-act="savebudget">예산 저장</button></div>' +
@@ -1189,6 +1191,7 @@ var ACT = {
   del: function(){ var sh = S.sheet; if (!sh.sure) { grabEdit(); sh.sure = true; renderSheet(); return; } send({ type: "del", id: sh.f.id }); closeSheet(); },
   uncancel: function(){ send({ type: "uncancel", id: S.sheet.f.id }); closeSheet(); },
   theme: function(d){ D.set.theme = d.v; send({ type: "setopt", theme: d.v }); render(); },
+  wbg: function(d){ D.set.wbg = d.v; send({ type: "setopt", wbg: d.v }); render(); },
   opt: function(d){ var m = { type: "setopt" }; D.set[d.v] = !D.set[d.v]; m[d.v] = D.set[d.v]; send(m); render(); },
   budall: function(){ S.budAll = true; render(); },
   savebudget: function(){ var cats = {}, k; for (k in D.budget.cats) cats[k] = D.budget.cats[k]; document.querySelectorAll("[data-cat]").forEach(function(i){ cats[i.dataset.cat] = num(i.value); }); S.budAll = false; send({ type: "budget", total: num($("b-total").value), cats: cats }); },

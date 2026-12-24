@@ -3,7 +3,7 @@
 // icon-color: deep-purple; icon-glyph: credit-card;
 // ===== 자동 가계부 (GAGYEBU_SCRIPT_MARK) =====
 // Scriptable 앱에서 돌아가는 스크립트입니다. 데이터는 아이폰 안(스크립트 폴더의 gagyebu-data)에만 저장됩니다.
-const VERSION = "2.1.0"
+const VERSION = "2.1.1"
 const UPDATE_URL = "https://raw.githubusercontent.com/reim2140-pixel/zombie/claude/sleepy-dirac-3yqk5q/gagyebu/gagyebu.js"
 const DATA_DIR = "gagyebu-data"
 const EXCLUDE = "제외"
@@ -95,7 +95,7 @@ function defaultData() {
     v: 2, tx: [], rules: {}, brules: {},
     cats: DEFAULT_CATS.map((c) => Object.assign({}, c)), bcats: DEFAULT_BCATS.map((c) => Object.assign({}, c)),
     accts: [], budget: { total: 0, cats: {} }, fixed: { on: {}, off: {} }, biz: { start: 0, startTs: 0 },
-    set: { theme: "auto", weekly: true, monthly: true, remind: true }, log: [], backupAt: 0, backupWhere: "",
+    set: { theme: "auto", wbg: "black", weekly: true, monthly: true, remind: true }, log: [], backupAt: 0, backupWhere: "",
   }
 }
 function migrate(d) {
@@ -724,7 +724,6 @@ const Store = {
 }
 
 // ---------- 위젯 ----------
-const dyn = (l, d) => Color.dynamic(new Color(l), new Color(d))
 const mixHex = (stops, f) => {
   const x = Math.min(0.9999, Math.max(0, f)) * (stops.length - 1), i = Math.floor(x), r = x - i
   const a = parseInt(stops[i].slice(1), 16), b = parseInt(stops[i + 1].slice(1), 16)
@@ -755,6 +754,9 @@ function ringImage(pct, size, lw, hot) {
   return ctx.getImage()
 }
 function buildWidget(data, family, now) {
+  // 위젯 배경: "black"(기본값)이면 휴대폰 모드와 상관없이 늘 새까만 바탕 + 밝은 글자, "auto"면 휴대폰 모드를 따르고 상태에 따라 물듭니다
+  const black = !data.set || data.set.wbg !== "auto"
+  const dyn = (l, d) => (black ? new Color(d) : Color.dynamic(new Color(l), new Color(d)))
   const INK = dyn("#100E1E", "#F5F5FA"), SUB = dyn("#5F5D75", "#A9A9C2"), WARN = dyn("#B8207F", "#FF9BDC"), GOOD = dyn("#006B4D", "#7CFFD8")
   const TRACK = dyn("#E4E2EE", "#2E2E42"), BAR = dyn("#C9C6DC", "#4A4A6A")
   const w = new ListWidget()
@@ -798,7 +800,7 @@ function buildWidget(data, family, now) {
   }
 
   // 바탕: 예산을 넘은 날은 붉게, 한 푼도 안 쓴 날은 푸르게 물듭니다
-  w.backgroundColor = over ? dyn("#FFE9EF", "#2B121C") : !today.length && quiet >= 1 ? dyn("#E4F8EF", "#10261F") : dyn("#FFFFFF", "#14141F")
+  w.backgroundColor = black ? new Color("#000000") : over ? dyn("#FFE9EF", "#2B121C") : !today.length && quiet >= 1 ? dyn("#E4F8EF", "#10261F") : dyn("#FFFFFF", "#14141F")
   // 매눈: 위젯은 움직일 수 없어서, 새로 고쳐질 때마다 자리를 조금씩 옮깁니다.
   const eyesRow = (parent, width, maxDrift) => {
     const r = parent.addStack(); r.layoutHorizontally(); r.centerAlignContent()
@@ -1221,9 +1223,10 @@ async function handleUI(data, msg) {
     }
     case "setopt": {
       if (["auto", "dark", "light"].includes(msg.theme)) data.set.theme = msg.theme
+      if (["auto", "black"].includes(msg.wbg)) data.set.wbg = msg.wbg
       for (const k of ["weekly", "monthly", "remind"]) if (msg[k] !== undefined) data.set[k] = !!msg[k]
       Store.save(data)
-      if (msg.theme === undefined) await scheduleReminders(data, Date.now())
+      if (msg.theme === undefined && msg.wbg === undefined) await scheduleReminders(data, Date.now())
       return ""
     }
     case "copy": { Pasteboard.copy(String(msg.text || "")); return "복사했어요" }
@@ -2280,7 +2283,9 @@ const UI_HTML = [
   "  var b = D.budget, m = D.money, st = D.set;",
   "  var cats = D.cats.filter(function(c){ return S.budAll || b.cats[c.n]; });",
   "  var h = '<div class=\"top\"><h1 style=\"font-size:26px;font-weight:800;letter-spacing:-.02em;padding:0 4px\">설정</h1></div>';",
-  "  h += '<section class=\"box\" style=\"margin-top:8px\"><h2>화면 모드</h2><div style=\"display:flex\">' + seg(\"theme\", [[\"auto\",\"자동\"],[\"dark\",\"다크\"],[\"light\",\"화이트\"]], st.theme) + '</div></section>';",
+  "  h += '<section class=\"box\" style=\"margin-top:8px\"><h2>화면 모드</h2><div style=\"display:flex\">' + seg(\"theme\", [[\"auto\",\"자동\"],[\"dark\",\"다크\"],[\"light\",\"화이트\"]], st.theme) + '</div>' +",
+  "    '<h2 style=\"margin-top:18px\">위젯 배경</h2><div style=\"display:flex\">' + seg(\"wbg\", [[\"black\",\"검정\"],[\"auto\",\"기본\"]], st.wbg === \"auto\" ? \"auto\" : \"black\") + '</div>' +",
+  "    '<div class=\"note\">‘기본’은 휴대폰 모드를 따라가고, 예산을 넘으면 붉게 · 안 쓴 날은 푸르게 물들어요. 바꾸면 위젯은 몇 분 뒤에 바뀌어요.</div></section>';",
   "  h += '<section class=\"box\" id=\"budget\"><h2>예산</h2><div class=\"line\"><b>한 달 총 예산</b>' + money(\"b-total\", b.total, \"한 달 총 예산\") + '</div>' +",
   "    cats.map(function(c, i){ return '<div class=\"line\">' + chip(c, \"sm\") + '<b>' + esc(c.n) + '</b>' + money(\"b-c\" + i, b.cats[c.n], c.n + \" 예산\", ' data-cat=\"' + esc(c.n) + '\"') + '</div>'; }).join(\"\") +",
   "    (S.budAll ? \"\" : '<button class=\"link\" data-act=\"budall\">+ 카테고리 예산 추가</button>') + '<div class=\"btns\"><button class=\"b p\" data-act=\"savebudget\">예산 저장</button></div>' +",
@@ -2607,6 +2612,7 @@ const UI_HTML = [
   "  del: function(){ var sh = S.sheet; if (!sh.sure) { grabEdit(); sh.sure = true; renderSheet(); return; } send({ type: \"del\", id: sh.f.id }); closeSheet(); },",
   "  uncancel: function(){ send({ type: \"uncancel\", id: S.sheet.f.id }); closeSheet(); },",
   "  theme: function(d){ D.set.theme = d.v; send({ type: \"setopt\", theme: d.v }); render(); },",
+  "  wbg: function(d){ D.set.wbg = d.v; send({ type: \"setopt\", wbg: d.v }); render(); },",
   "  opt: function(d){ var m = { type: \"setopt\" }; D.set[d.v] = !D.set[d.v]; m[d.v] = D.set[d.v]; send(m); render(); },",
   "  budall: function(){ S.budAll = true; render(); },",
   "  savebudget: function(){ var cats = {}, k; for (k in D.budget.cats) cats[k] = D.budget.cats[k]; document.querySelectorAll(\"[data-cat]\").forEach(function(i){ cats[i.dataset.cat] = num(i.value); }); S.budAll = false; send({ type: \"budget\", total: num($(\"b-total\").value), cats: cats }); },",

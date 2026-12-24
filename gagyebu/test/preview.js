@@ -317,6 +317,14 @@ async function main() {
     await page.click(`[data-act="theme"][data-v="${other}"]`)
     await page.waitForFunction((t) => document.documentElement.dataset.theme === t, other)
     ok("theme switch saved", data().set.theme === other)
+    // 위젯 배경: 검정(기본값) ↔ 기본
+    ok("widget background starts as black", (await page.locator('[data-act="wbg"].on').getAttribute("data-v")) === "black")
+    await page.click('[data-act="wbg"][data-v="auto"]')
+    await page.waitForFunction(() => window.__q.length === 0 && window.__waiting === true)
+    ok("widget background setting saved", data().set.wbg === "auto" && (await page.locator('[data-act="wbg"].on').getAttribute("data-v")) === "auto", data().set)
+    await page.click('[data-act="wbg"][data-v="black"]')
+    await page.waitForFunction(() => window.__q.length === 0 && window.__waiting === true)
+    ok("widget background back to black", data().set.wbg === "black")
     await page.click('[data-act="theme"][data-v="auto"]')
     await page.waitForFunction((t) => document.documentElement.dataset.theme === t, scheme)
     await page.fill("#b-total", "600000")
@@ -448,7 +456,12 @@ async function main() {
     const sizes = { small: [158, 158], medium: [338, 158], large: [338, 354] }
     const dark = scheme === "dark"
     let html = `<body style="margin:0;padding:24px;background:${dark ? "#000" : "#dfe3ea"};display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;width:720px">`
+    // 첫 줄들은 배경 '검정'(기본값), 그 아래는 '기본'(휴대폰 모드를 따르고 상태에 따라 물듦)
     for (const fam of Object.keys(sizes)) html += widgetHTML(api.buildWidget(wd, fam, Date.now()), sizes[fam][0], sizes[fam][1], dark)
+    const blackOver = JSON.parse(JSON.stringify(wd)); blackOver.budget.total = 100000
+    html += widgetHTML(api.buildWidget(blackOver, "medium", Date.now()), 338, 158, dark)
+    wd.set.wbg = "auto"
+    for (const fam of ["small", "medium"]) html += widgetHTML(api.buildWidget(wd, fam, Date.now()), sizes[fam][0], sizes[fam][1], dark)
     const over = JSON.parse(JSON.stringify(wd)); over.budget.total = 100000; for (const t of over.tx) if (!t.cat && !t.biz) t.cat = "기타"
     html += widgetHTML(api.buildWidget(over, "small", Date.now()), 158, 158, dark)
     html += widgetHTML(api.buildWidget(over, "medium", Date.now()), 338, 158, dark)

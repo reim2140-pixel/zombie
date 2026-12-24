@@ -1,6 +1,6 @@
 // ===== 자동 가계부 (GAGYEBU_SCRIPT_MARK) =====
 // Scriptable 앱에서 돌아가는 스크립트입니다. 데이터는 아이폰 안(스크립트 폴더의 gagyebu-data)에만 저장됩니다.
-const VERSION = "2.1.0"
+const VERSION = "2.1.1"
 const UPDATE_URL = "https://raw.githubusercontent.com/reim2140-pixel/zombie/claude/sleepy-dirac-3yqk5q/gagyebu/gagyebu.js"
 const DATA_DIR = "gagyebu-data"
 const EXCLUDE = "제외"
@@ -92,7 +92,7 @@ function defaultData() {
     v: 2, tx: [], rules: {}, brules: {},
     cats: DEFAULT_CATS.map((c) => Object.assign({}, c)), bcats: DEFAULT_BCATS.map((c) => Object.assign({}, c)),
     accts: [], budget: { total: 0, cats: {} }, fixed: { on: {}, off: {} }, biz: { start: 0, startTs: 0 },
-    set: { theme: "auto", weekly: true, monthly: true, remind: true }, log: [], backupAt: 0, backupWhere: "",
+    set: { theme: "auto", wbg: "black", weekly: true, monthly: true, remind: true }, log: [], backupAt: 0, backupWhere: "",
   }
 }
 function migrate(d) {
@@ -721,7 +721,6 @@ const Store = {
 }
 
 // ---------- 위젯 ----------
-const dyn = (l, d) => Color.dynamic(new Color(l), new Color(d))
 const mixHex = (stops, f) => {
   const x = Math.min(0.9999, Math.max(0, f)) * (stops.length - 1), i = Math.floor(x), r = x - i
   const a = parseInt(stops[i].slice(1), 16), b = parseInt(stops[i + 1].slice(1), 16)
@@ -752,6 +751,9 @@ function ringImage(pct, size, lw, hot) {
   return ctx.getImage()
 }
 function buildWidget(data, family, now) {
+  // 위젯 배경: "black"(기본값)이면 휴대폰 모드와 상관없이 늘 새까만 바탕 + 밝은 글자, "auto"면 휴대폰 모드를 따르고 상태에 따라 물듭니다
+  const black = !data.set || data.set.wbg !== "auto"
+  const dyn = (l, d) => (black ? new Color(d) : Color.dynamic(new Color(l), new Color(d)))
   const INK = dyn("#100E1E", "#F5F5FA"), SUB = dyn("#5F5D75", "#A9A9C2"), WARN = dyn("#B8207F", "#FF9BDC"), GOOD = dyn("#006B4D", "#7CFFD8")
   const TRACK = dyn("#E4E2EE", "#2E2E42"), BAR = dyn("#C9C6DC", "#4A4A6A")
   const w = new ListWidget()
@@ -795,7 +797,7 @@ function buildWidget(data, family, now) {
   }
 
   // 바탕: 예산을 넘은 날은 붉게, 한 푼도 안 쓴 날은 푸르게 물듭니다
-  w.backgroundColor = over ? dyn("#FFE9EF", "#2B121C") : !today.length && quiet >= 1 ? dyn("#E4F8EF", "#10261F") : dyn("#FFFFFF", "#14141F")
+  w.backgroundColor = black ? new Color("#000000") : over ? dyn("#FFE9EF", "#2B121C") : !today.length && quiet >= 1 ? dyn("#E4F8EF", "#10261F") : dyn("#FFFFFF", "#14141F")
   // 매눈: 위젯은 움직일 수 없어서, 새로 고쳐질 때마다 자리를 조금씩 옮깁니다.
   const eyesRow = (parent, width, maxDrift) => {
     const r = parent.addStack(); r.layoutHorizontally(); r.centerAlignContent()
@@ -1218,9 +1220,10 @@ async function handleUI(data, msg) {
     }
     case "setopt": {
       if (["auto", "dark", "light"].includes(msg.theme)) data.set.theme = msg.theme
+      if (["auto", "black"].includes(msg.wbg)) data.set.wbg = msg.wbg
       for (const k of ["weekly", "monthly", "remind"]) if (msg[k] !== undefined) data.set[k] = !!msg[k]
       Store.save(data)
-      if (msg.theme === undefined) await scheduleReminders(data, Date.now())
+      if (msg.theme === undefined && msg.wbg === undefined) await scheduleReminders(data, Date.now())
       return ""
     }
     case "copy": { Pasteboard.copy(String(msg.text || "")); return "복사했어요" }
