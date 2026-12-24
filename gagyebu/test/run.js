@@ -222,7 +222,7 @@ async function main() {
   await api.handleUI(u, { type: "setopt", theme: "dark" })
   eq("theme", u.set.theme, "dark")
   const vs = api.viewState(u, { sheet: u.tx[0].id })
-  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.0.3", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
+  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.0.4", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
   // 백업: 복사 → 되돌리기
   await api.handleUI(u, { type: "copybackup" })
   const backup = env0.pasteboard
@@ -255,11 +255,11 @@ async function main() {
   const dir = tmp()
   const own = (e) => e.notifications.filter((n) => /^gagyebu-t/.test(n.identifier))
   let env = await run({ dir, args: { plainTexts: ["출금 8,500원 · 잔액 31,500원", "체크카드(1234) | 스타벅스강남점"] } })
-  eq("run capture", [env.output, own(env).length, own(env)[0].title, own(env)[0].actions.length, own(env)[0].when > Date.now(), env.completed], ["SHEET 기록: 스타벅스강남점 8,500원 (카페)", 1, "스타벅스강남점 8,500원", 0, true, true])
+  eq("run capture", [env.result, own(env).length, own(env)[0].title, own(env)[0].actions.length, own(env)[0].when > Date.now(), env.completed], ["기록: 스타벅스강남점 8,500원 (카페)", 1, "스타벅스강남점 8,500원", 0, true, true])
   env = await run({ dir, args: { plainTexts: ["(광고) 지금 결제하면 5,000원 캐시백"] } })
-  eq("run ignored", [env.output, own(env).length], ["무시: 거래 알림 아님", 0])
+  eq("run ignored", [env.result, own(env).length], ["무시: 거래 알림 아님", 0])
   env = await run({ dir, args: { plainTexts: ["출금 3,300원\n체크카드(1234) | 모르는곳"] } })
-  eq("run capture unknown -> notification", [env.output, own(env).length, own(env)[0].title, own(env)[0].actions.length], ["SHEET 기록: 모르는곳 3,300원 (미분류)", 1, "어디에 쓴 돈인가요?", 9])
+  eq("run capture unknown -> notification", [env.result, own(env).length, own(env)[0].title, own(env)[0].actions.length], ["기록: 모르는곳 3,300원 (미분류)", 1, "어디에 쓴 돈인가요?", 9])
   const saved = JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8"))
   eq("saved file", [saved.v, saved.tx.length, fs.readdirSync(path.join(dir, "gagyebu-data", "backup")).length], [2, 2, 1])
   // 단축어의 두 번째 동작: 방금 결제를 화면 아래 시트로
@@ -275,12 +275,12 @@ async function main() {
   env = await run({ dir, config: { runsInWidget: true, widgetFamily: "small" } })
   eq("widget set", !!env.widget && env.widget.children.length > 3, true)
   env = await run({ dir, args: { shortcutParameter: { title: "출금 2,000원", body: "체크카드(1234) | GS25 역삼점" } } })
-  eq("dictionary param", env.output, "SHEET 기록: GS25 역삼점 2,000원 (식비)")
+  eq("dictionary param", env.result, "기록: GS25 역삼점 2,000원 (식비)")
   // 단축어가 같은 글을 두 군데(Texts, Parameter)로 넘겨도 한 번만 읽습니다
   env = await run({ dir, args: { plainTexts: ["출금 3,300원\n입출금통장(1234) → 박나래"], shortcutParameter: "출금 3,300원\n입출금통장(1234) → 박나래" } })
-  eq("same text passed twice is read once", [/^SHEET 기록: 박나래 3,300원/.test(env.output), JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log[0].raw], [true, "출금 3,300원\n입출금통장(1234) → 박나래"])
+  eq("same text passed twice is read once", [/^기록: 박나래 3,300원/.test(env.result), JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log[0].raw], [true, "출금 3,300원\n입출금통장(1234) → 박나래"])
   env = await run({ dir })
-  eq("plain run", /^오늘 지출 [\d,]+원 \(\d+건\)$/.test(env.output), true)
+  eq("plain run", /^오늘 지출 [\d,]+원 \(\d+건\)$/.test(env.result), true)
   // 내용 없이 실행되면 알림 기록에 '빈 입력'이 남습니다 (연달아 와도 한 번만)
   const logOf = () => JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log
   const emptyLen = logOf().length
@@ -290,7 +290,16 @@ async function main() {
   // 예전 1.0 의 '앱을 열 때 잔소리' 자동화가 남아 있어도 아무 일도 안 생깁니다
   const logLen = JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length
   env = await run({ dir, args: { plainTexts: ["nagcheck 배달의민족"] } })
-  eq("old nag automation is harmless", [env.output, JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length], ["SKIP", logLen])
+  {
+    const d0 = tmp(), e1 = await run({ dir: d0, args: { plainTexts: ["출금 4,500원\n체크카드(1234) | 분식집"] } })
+    const tx1 = JSON.parse(fs.readFileSync(path.join(d0, "gagyebu-data", "data.json"), "utf8")).tx[0]
+    eq("a payment answers the shortcut with the link that opens its sheet", e1.output, "scriptable:///run/" + encodeURIComponent("가계부") + "?act=sheet&id=" + tx1.id)
+    const e2 = await run({ dir: d0, args: { plainTexts: ["(광고) 이번 주 혜택을 확인해 보세요"] } })
+    eq("anything else answers with nothing, so the next shortcut action has nothing to open", [e2.output === undefined, /거래 아님|기록 안|아님/.test(String(e2.result))], [true, true])
+    const e3 = await run({ dir: d0, args: { plainTexts: [] } })
+    eq("no text at all answers with nothing either", e3.output === undefined, true)
+  }
+  eq("old nag automation is harmless", [env.result, JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length], ["SKIP", logLen])
   // 앱 화면 열기: 내역은 화면을 만들 때 함께 넣습니다. 띄우는 순간과 그 직후에는 화면에 아무 말도 걸지 않습니다
   // (아이폰에서 확인: 그때 말을 걸면 화면이 떨어져 나가 까만 화면만 남습니다)
   env = await run({ dir, config: { runsInApp: true } })
@@ -304,7 +313,7 @@ async function main() {
     present() { return new Promise((res) => setTimeout(res, 400)) }
   }
   env = await run({ dir, config: { runsInApp: true }, WebView: SilentView })
-  eq("screen that never says hello: explains with the steps", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env.alerts[0] ? env.alerts[0].message : ""), /화면을 띄움/.test(env.alerts[0] ? env.alerts[0].message : ""), /버전 2\.0\.3/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [1, "가계부 화면을 띄우지 못했어요", true, true, true, true])
+  eq("screen that never says hello: explains with the steps", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env.alerts[0] ? env.alerts[0].message : ""), /화면을 띄움/.test(env.alerts[0] ? env.alerts[0].message : ""), /버전 2\.0\.4/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [1, "가계부 화면을 띄우지 못했어요", true, true, true, true])
   // 띄우기가 곧바로 끝나 버리는 경우(띄우지 못함): 조용히 끝나지 않고 알려 줍니다
   class FlopView {
     async loadHTML() {}
@@ -367,7 +376,7 @@ async function main() {
   env = await run({ dir: gdir, downloaded: false, stuck: true, config: { runsInApp: true } })
   eq("icloud placeholder: says it could not read, never starts empty", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /내역 파일을 읽지 못했어요/.test(env.alerts[0] ? env.alerts[0].message : ""), env.webviews.length, fs.existsSync(path.join(gd, "data.json"))], [1, "가계부 오류", true, 0, false])
   env = await run({ dir: gdir, downloaded: false, stuck: true, args: { plainTexts: ["출금 4,000원\n입출금통장(1234) → 분식집"] } })
-  eq("icloud placeholder: alert kept for later instead of lost", [env.output, fs.existsSync(path.join(gd, "data.json")), /분식집/.test(fs.readFileSync(path.join(gd, "inbox.txt"), "utf8"))], ["보관: 나중에 반영", false, true])
+  eq("icloud placeholder: alert kept for later instead of lost", [env.result, fs.existsSync(path.join(gd, "data.json")), /분식집/.test(fs.readFileSync(path.join(gd, "inbox.txt"), "utf8"))], ["보관: 나중에 반영", false, true])
 
   // 업데이트: 새 코드를 내려받아 자기 파일을 바꿉니다
   const self = path.join(dir, "가계부.js")
@@ -385,14 +394,14 @@ async function main() {
   fs.mkdirSync(path.join(dir2, "gagyebu-data"))
   fs.writeFileSync(path.join(dir2, "gagyebu-data", "data.json"), "{broken")
   env = await run({ dir: dir2, args: { plainTexts: ["출금 1,000원\n체크카드(1234) | 스타벅스"] } })
-  eq("broken file not overwritten", [env.output, fs.readFileSync(path.join(dir2, "gagyebu-data", "data.json"), "utf8"), fs.existsSync(path.join(dir2, "gagyebu-data", "inbox.txt"))], ["보관: 나중에 반영", "{broken", true])
+  eq("broken file not overwritten", [env.result, fs.readFileSync(path.join(dir2, "gagyebu-data", "data.json"), "utf8"), fs.existsSync(path.join(dir2, "gagyebu-data", "inbox.txt"))], ["보관: 나중에 반영", "{broken", true])
   // 1.x 로 쓰던 데이터 파일을 그대로 읽어 이어 씁니다
   const dir3 = tmp()
   fs.mkdirSync(path.join(dir3, "gagyebu-data"))
   fs.writeFileSync(path.join(dir3, "gagyebu-data", "data.json"), JSON.stringify({ v: 1, tx: [{ id: "a", ts: Date.now() - 60000, amt: 4500, m: "스타벅스", cat: "카페", src: "카카오뱅크", kind: "pay" }], rules: { 동네가게: "데이트" }, cats: [{ n: "식비", e: "🍚" }, { n: "카페", e: "☕" }, { n: "데이트", e: "💕" }], bypass: {}, held: {}, log: [] }))
   env = await run({ dir: dir3, args: { plainTexts: ["출금 7,000원\n체크카드(1234) | 동네가게"] } })
   const up = JSON.parse(fs.readFileSync(path.join(dir3, "gagyebu-data", "data.json"), "utf8"))
-  eq("v1 data carried over", [env.output, up.v, up.tx.length, up.cats.map((c) => c.n).join(" "), up.bypass], ["SHEET 기록: 동네가게 7,000원 (데이트)", 2, 2, "식비 카페 데이트 주거", undefined])
+  eq("v1 data carried over", [env.result, up.v, up.tx.length, up.cats.map((c) => c.n).join(" "), up.bypass], ["기록: 동네가게 7,000원 (데이트)", 2, 2, "식비 카페 데이트 주거", undefined])
 
   console.log(`\n${pass} passed, ${fail} failed`)
   process.exit(fail ? 1 : 0)

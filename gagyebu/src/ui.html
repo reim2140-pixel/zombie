@@ -716,9 +716,9 @@ function simpleSheet(sh){
       '<li><b>단축어</b> 앱에서 <b>+</b> 로 새로 만들고, 검색 칸 아래 <b>자동화</b> → <b>알림</b>(앱에서 알림을 수신할 때)</li><li>알림을 보내는 앱을 골라요. <b>+</b> 로 은행·카드 앱을 여러 개 넣어도 돼요</li>' +
       '<li>검색에 <b>Scriptable</b> → <b>Run Script</b> → 흐린 글씨 Script 를 눌러 <b>가계부</b></li><li>옆의 동그란 화살표로 펼쳐서 <b>Input Type</b> 을 <b>Text</b> 로 → <b>새로운 항목 추가</b> → 키보드 위의 <b>단축어 입력</b></li>' +
       '<li><b>실행 시 보기</b>, <b>실행 시 열기</b>는 둘 다 꺼요 <span>(예전 화면에서는 Texts 칸에 단축어 입력, Run In App 끔)</span></li></ol>' +
-      '<div class="q"><b>2단계 · 결제하자마자 시트 띄우기</b><span>나중에 추가</span></div><ol class="steps" start="6">' +
-      '<li>같은 단축어에 동작 추가: <b>만약</b> → 조건 <b>포함</b> → <b>SHEET</b></li><li><b>Run Script</b> 를 하나 더: 가계부, Input Type Text 에 <b>sheet</b> 라고 직접 적고, <b>실행 시 열기</b>를 켜요</li>' +
-      '<li>이 동작을 꾹 눌러 <b>만약 바로 아래</b>로 끌어다 놓아요</li></ol>' +
+      '<div class="q"><b>2단계 · 결제하자마자 창 띄우기</b><span>나중에 추가</span></div><ol class="steps" start="6">' +
+      '<li>같은 단축어에서 검색에 <b>URL</b> → <b>URL 열기</b> 를 추가해요</li><li>URL 칸에 <b>Run Script</b>(가계부 실행 결과)가 들어 있으면 끝이에요. 다른 것이 들어 있으면 눌러서 Run Script 결과로 바꿔요</li></ol>' +
+      '<div class="note" style="margin-top:8px">결제나 송금이면 가계부가 열리며 아래에서 창이 올라오고, 아니면 아무 일도 없어요.</div>' +
       '<div class="note" style="margin-top:8px">1단계만 해도 결제 몇 초 뒤 알림이 오고, 누르면 시트가 열려요. 화면에 알림이 뜨지 않는 지출은 자동으로 적을 수 없어요. 잘 안 읽히면 설정의 알림 기록을 확인해 주세요.</div>';
   }
   return h;

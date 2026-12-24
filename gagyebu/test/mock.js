@@ -81,7 +81,8 @@ function makeEnv(opts) {
     Safari: { open: (u) => env.opened.push(u) },
     Pasteboard: { copy: (s) => { env.pasteboard = s } },
     URLScheme: { forRunningScript: () => "scriptable:///run/%EA%B0%80%EA%B3%84%EB%B6%80" },
-    console: opts.console || { log() {}, warn() {}, error() {} },
+    // 스크립트가 남기는 기록 가운데 '결과: …' 줄은 시험에서 볼 수 있게 env.result 에 적어 둡니다 (단축어에 돌려주는 답은 env.output)
+    console: opts.console || { log(x) { const m = /^\[가계부\] [\d.]+초 결과: ([\s\S]*)$/.exec(String(x)); if (m) env.result = m[1] }, warn() {}, error() {} },
   }
   return { env, globals }
 }

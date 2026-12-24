@@ -349,10 +349,11 @@ async function main() {
     ok("no page errors (pay)", errors.length === 0, errors)
     dismiss(); await d2
 
-    // 단축어 2단계: ① 기록(화면 없이) → 결과가 SHEET 로 시작 → ② sheet 로 앱 열기
+    // 단축어 2단계: ① 기록(화면 없이) → 결과로 '그 결제 창을 여는 주소'를 돌려줌 → ② URL 열기가 그 주소로 가계부를 엶
     const env = await run({ dir, args: { plainTexts: ["출금 7,700원\n체크카드(1234) | 처음가본집"] } })
-    ok("step 1 says SHEET", String(env.output).startsWith("SHEET"), env.output)
-    d2 = run({ dir, realTimers: true, config: { runsInApp: true }, args: { plainTexts: ["sheet"] }, WebView })
+    const link = /^scriptable:\/\/\/run\/[^?]+\?act=sheet&id=([a-z0-9]+)$/.exec(String(env.output))
+    ok("step 1 answers with the link that opens this payment", !!link && data().tx.some((t) => t.id === link[1] && t.m === "처음가본집"), env.output)
+    d2 = run({ dir, realTimers: true, config: { runsInApp: true }, args: { queryParameters: { act: "sheet", id: link ? link[1] : "" } }, WebView })
     await sheetOpen(); await page.waitForSelector("#peek.on")
     ok("step 2 opens the sheet for that payment", (await page.textContent("#sheet .sh .rt b")) === "처음가본집" && (await page.locator("#sheet .cc").count()) >= 11)
     await page.waitForTimeout(1000)

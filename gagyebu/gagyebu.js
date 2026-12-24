@@ -3,7 +3,7 @@
 // icon-color: deep-purple; icon-glyph: credit-card;
 // ===== 자동 가계부 (GAGYEBU_SCRIPT_MARK) =====
 // Scriptable 앱에서 돌아가는 스크립트입니다. 데이터는 아이폰 안(스크립트 폴더의 gagyebu-data)에만 저장됩니다.
-const VERSION = "2.0.3"
+const VERSION = "2.0.4"
 const UPDATE_URL = "https://raw.githubusercontent.com/reim2140-pixel/zombie/claude/sleepy-dirac-3yqk5q/gagyebu/gagyebu.js"
 const DATA_DIR = "gagyebu-data"
 const EXCLUDE = "제외"
@@ -1134,6 +1134,12 @@ async function runApp(extra) {
 }
 
 // ---------- 실행 ----------
+// 단축어에 돌려주는 답. 거래를 적었을 때만 '그 결제의 창을 여는 주소'를 돌려주고, 그 밖에는 아무것도 돌려주지 않습니다.
+// 그래서 단축어에는 'URL 열기' 동작 하나만 이어 붙이면 됩니다: 거래면 가계부가 열려 창이 올라오고, 아니면 아무 일도 없습니다.
+function answer(msg, tx) {
+  trail("결과: " + msg)
+  if (tx) Script.setShortcutOutput(runURL() + "?act=sheet&id=" + encodeURIComponent(tx.id))
+}
 function inputText() {
   const parts = []
   try { for (const s of args.plainTexts || []) parts.push(String(s)) } catch (e) {}
@@ -1170,20 +1176,20 @@ async function main() {
   if (q.act === "update") { const r = await selfUpdate(); return runApp({ toast: r, tab: "set" }) }
 
   // 예전(1.0) '앱을 열 때 잔소리' 자동화가 남아 있어도 아무 일 없이 지나가게 합니다. (그 자동화는 지워도 됩니다)
-  if (/^nag(check|show)(\s|$)/i.test(text)) { Script.setShortcutOutput("SKIP"); return }
+  if (/^nag(check|show)(\s|$)/i.test(text)) { answer("SKIP"); return }
 
-  // 단축어 두 번째 동작: 방금 기록한 결제를 화면 아래 시트로 보여 줍니다.
+  // (예전 연결 방식) 글자 sheet 를 넘기면: 방금 기록한 결제를 화면 아래 시트로 보여 줍니다.
   if (/^\s*sheet\s*$/i.test(text)) {
     const data = await Store.load()
     const last = data.tx.filter((t) => now - t.ts < 15 * MIN && now >= t.ts).sort((a, b) => b.ts - a.ts)[0]
     if (config.runsInApp) return runApp(last ? { sheet: last.id } : {})
-    Script.setShortcutOutput(last ? last.id : "")
+    answer(last ? "방금 결제 있음" : "방금 결제 없음", last)
     return
   }
 
   if (text) {
     let data
-    try { data = await Store.load() } catch (e) { Store.stash(text, now); Script.setShortcutOutput("보관: 나중에 반영"); if (config.runsInApp) return runApp({}); return }
+    try { data = await Store.load() } catch (e) { Store.stash(text, now); answer("보관: 나중에 반영"); if (config.runsInApp) return runApp({}); return }
     // 앱 안에서 열렸는데 이미 기록한 알림 글이 또 들어온 경우(지난 알림이 남아서 다시 넘어온 것)에는 또 적지 않고 화면만 엽니다
     if (config.runsInApp && data.log.some((l) => l.raw === tidy(text).slice(0, 300) && now - l.ts < 12 * 60 * MIN)) { trail("이미 기록한 알림이 다시 들어옴"); return runApp({}) }
     const r = ingest(data, text, now)
@@ -1192,7 +1198,7 @@ async function main() {
     if (config.runsInApp) { await within(scheduleReminders(data, now), 6000); return runApp(r.tx ? { sheet: r.tx.id } : { toast: r.msg }) }
     if (r.tx) await within(notifyTx(data, r.tx, now, 6), 6000)
     await within(scheduleReminders(data, now), 6000)
-    Script.setShortcutOutput((r.tx ? "SHEET " : "") + r.msg)
+    answer(r.msg, r.tx)
     return
   }
 
@@ -1205,7 +1211,7 @@ async function main() {
     data.log.unshift({ ts: now, raw: "", r: EMPTY }); data.log.length = Math.min(data.log.length, 40); Store.save(data)
   }
   const today = spendOnDay(data, dayKey(now))
-  Script.setShortcutOutput("오늘 지출 " + won(sumAmt(today)) + "원 (" + today.length + "건)")
+  answer("오늘 지출 " + won(sumAmt(today)) + "원 (" + today.length + "건)")
 }
 
 // ---------- 화면 HTML 과 그림 (src/ 에서 생성) ----------
@@ -1950,9 +1956,9 @@ const UI_HTML = [
   "      '<li><b>단축어</b> 앱에서 <b>+</b> 로 새로 만들고, 검색 칸 아래 <b>자동화</b> → <b>알림</b>(앱에서 알림을 수신할 때)</li><li>알림을 보내는 앱을 골라요. <b>+</b> 로 은행·카드 앱을 여러 개 넣어도 돼요</li>' +",
   "      '<li>검색에 <b>Scriptable</b> → <b>Run Script</b> → 흐린 글씨 Script 를 눌러 <b>가계부</b></li><li>옆의 동그란 화살표로 펼쳐서 <b>Input Type</b> 을 <b>Text</b> 로 → <b>새로운 항목 추가</b> → 키보드 위의 <b>단축어 입력</b></li>' +",
   "      '<li><b>실행 시 보기</b>, <b>실행 시 열기</b>는 둘 다 꺼요 <span>(예전 화면에서는 Texts 칸에 단축어 입력, Run In App 끔)</span></li></ol>' +",
-  "      '<div class=\"q\"><b>2단계 · 결제하자마자 시트 띄우기</b><span>나중에 추가</span></div><ol class=\"steps\" start=\"6\">' +",
-  "      '<li>같은 단축어에 동작 추가: <b>만약</b> → 조건 <b>포함</b> → <b>SHEET</b></li><li><b>Run Script</b> 를 하나 더: 가계부, Input Type Text 에 <b>sheet</b> 라고 직접 적고, <b>실행 시 열기</b>를 켜요</li>' +",
-  "      '<li>이 동작을 꾹 눌러 <b>만약 바로 아래</b>로 끌어다 놓아요</li></ol>' +",
+  "      '<div class=\"q\"><b>2단계 · 결제하자마자 창 띄우기</b><span>나중에 추가</span></div><ol class=\"steps\" start=\"6\">' +",
+  "      '<li>같은 단축어에서 검색에 <b>URL</b> → <b>URL 열기</b> 를 추가해요</li><li>URL 칸에 <b>Run Script</b>(가계부 실행 결과)가 들어 있으면 끝이에요. 다른 것이 들어 있으면 눌러서 Run Script 결과로 바꿔요</li></ol>' +",
+  "      '<div class=\"note\" style=\"margin-top:8px\">결제나 송금이면 가계부가 열리며 아래에서 창이 올라오고, 아니면 아무 일도 없어요.</div>' +",
   "      '<div class=\"note\" style=\"margin-top:8px\">1단계만 해도 결제 몇 초 뒤 알림이 오고, 누르면 시트가 열려요. 화면에 알림이 뜨지 않는 지출은 자동으로 적을 수 없어요. 잘 안 읽히면 설정의 알림 기록을 확인해 주세요.</div>';",
   "  }",
   "  return h;",
@@ -2173,7 +2179,7 @@ if (typeof __GAGYEBU_TEST__ !== "undefined") {
   module.exports = { bizMoney, parseNotice, ingest, reread, tidy, categorize, categorizeBiz, learn, learnTx, recurring, insight, maenunLines, setAcctBiz, scheduleReminders, notifyTx, buildWidget, defaultData, migrate, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, isOut, isIn, needsCat, uncategorized, EXCLUDE, UNKNOWN, BUY }
 } else {
   try { await main() } catch (e) {
-    try { Script.setShortcutOutput("오류: " + (e && e.message ? e.message : e)) } catch (e2) {}
+    try { trail("결과: 오류: " + (e && e.message ? e.message : e)) } catch (e2) {}
     if (config.runsInApp) { TRAIL.done = true; const a = new Alert(); a.title = "가계부 오류"; a.message = String(e && e.message ? e.message : e) + "\n\n" + trailText() + "\n\n버전 " + VERSION; a.addAction("확인"); await a.present() }
   }
   TRAIL.done = true
