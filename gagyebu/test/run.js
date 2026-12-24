@@ -216,7 +216,10 @@ async function main() {
   const texts = (n) => (n.type === "text" ? [n.text] : (n.children || []).flatMap(texts))
   const kinds = (n) => [n.type].concat((n.children || []).flatMap(kinds))
   const wm = api.buildWidget(g, "medium", t0 + 60000)
-  eq("widget medium words", [texts(wm).includes("오늘 쓴 돈"), texts(wm).includes("25,500원"), texts(wm).includes("남은 예산 339,464원"), kinds(wm).filter((k) => k === "image").length], [true, true, true, 3])
+  // 매눈이 위젯의 주인공: 작은 위젯 폭의 대부분을 차지하는 큰 그림
+  const eye = (w) => { const all = (n) => [n].concat((n.children || []).flatMap(all)); return all(w).find((n) => n.type === "image" && n.image && n.image.png !== undefined) }
+  eq("widget eyes are big", [eye(api.buildWidget(g, "small", t0)).imageSize.width >= 110, eye(wm).imageSize.width >= 110, eye(api.buildWidget(g, "large", t0)).imageSize.width >= 140], [true, true, true])
+  eq("widget medium words", [texts(wm).some((x) => /^오늘 쓴 돈 · \d+건$/.test(x)), texts(wm).includes("25,500원"), texts(wm).includes("남은 예산 339,464원"), kinds(wm).filter((k) => k === "image").length], [true, true, true, 3])
 
   // ----- 실제 실행 흐름 -----
   const dir = tmp()
@@ -245,6 +248,10 @@ async function main() {
   eq("dictionary param", env.output, "SHEET 기록: GS25 역삼점 2,000원 (식비)")
   env = await run({ dir })
   eq("plain run", /^오늘 지출 [\d,]+원 \(\d+건\)$/.test(env.output), true)
+  // 예전 1.0 의 '앱을 열 때 잔소리' 자동화가 남아 있어도 아무 일도 안 생깁니다
+  const logLen = JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length
+  env = await run({ dir, args: { plainTexts: ["nagcheck 배달의민족"] } })
+  eq("old nag automation is harmless", [env.output, JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length], ["SKIP", logLen])
   // 업데이트: 새 코드를 내려받아 자기 파일을 바꿉니다
   const self = path.join(dir, "가계부.js")
   const code = fs.readFileSync(CODE_PATH, "utf8")

@@ -646,51 +646,53 @@ function buildWidget(data, family, now) {
   }
   const empty = (parent, size) => text(parent, "아직 쓴 돈이 없어요", Font.systemFont(size), SUB)
   const head = (parent, big) => {
-    text(parent, "오늘 쓴 돈", Font.semiboldSystemFont(12), SUB)
+    text(parent, "오늘 쓴 돈 · " + today.length + "건", Font.semiboldSystemFont(11), SUB)
+    parent.addSpacer(2)
     const t = text(parent, won(total) + "원", Font.heavySystemFont(big), INK); t.minimumScaleFactor = 0.5
   }
+  const footLine = (parent, size) => { const t = text(parent, foot, Font.semiboldSystemFont(size), footColor); t.minimumScaleFactor = 0.75 }
 
+  // 매눈이 주인공: 위젯 위쪽을 크게 차지하고 지켜봅니다.
   if (family === "small") {
-    w.setPadding(14, 14, 13, 14)
-    const top = eyesRow(w, 52, 30)
-    text(top, today.length + "건", Font.semiboldSystemFont(11), SUB)
+    w.setPadding(13, 14, 12, 14)
+    eyesRow(w, 112, 14)
     w.addSpacer()
-    head(w, 24)
-    w.addSpacer(5)
-    text(w, foot, Font.semiboldSystemFont(11), footColor)
+    head(w, 22)
+    w.addSpacer(3)
+    footLine(w, 11)
     return w
   }
 
   if (family === "large" || family === "extraLarge") {
     w.setPadding(16, 16, 14, 16)
-    const h = w.addStack(); h.layoutHorizontally(); h.bottomAlignContent()
-    const l = h.addStack(); l.layoutVertically()
-    eyesRow(l, 56, 40)
-    l.addSpacer(6)
-    head(l, 30)
+    const h = w.addStack(); h.layoutHorizontally(); h.topAlignContent()
+    const l = h.addStack(); l.layoutVertically(); l.size = new Size(196, 0)
+    eyesRow(l, 150, 40)
     h.addSpacer()
     const r = h.addStack(); r.layoutVertically()
     text(r, "이번 달", Font.systemFont(11), SUB).rightAlignText()
     text(r, won(month) + "원", Font.boldSystemFont(14), INK).rightAlignText()
+    w.addSpacer(8)
+    head(w, 28)
     w.addSpacer(12)
     if (!today.length) empty(w, 13)
-    const max = 8
+    const max = family === "large" ? 7 : 14
     for (const x of today.slice(0, max)) { row(w, x, 13, 14); w.addSpacer(7) }
     if (today.length > max) text(w, "외 " + (today.length - max) + "건", Font.systemFont(11), SUB)
     w.addSpacer()
-    text(w, foot, Font.semiboldSystemFont(11), footColor)
+    footLine(w, 11)
     return w
   }
 
   // medium
-  w.setPadding(14, 16, 13, 16)
+  w.setPadding(13, 16, 12, 16)
   const main = w.addStack(); main.layoutHorizontally(); main.spacing = 14
-  const l = main.addStack(); l.layoutVertically(); l.size = new Size(124, 0)
-  eyesRow(l, 50, 24)
+  const l = main.addStack(); l.layoutVertically(); l.size = new Size(132, 0)
+  eyesRow(l, 116, 14)
   l.addSpacer()
   head(l, 22)
-  l.addSpacer(5)
-  text(l, foot, Font.semiboldSystemFont(10), footColor)
+  l.addSpacer(3)
+  footLine(l, 10)
   const r = main.addStack(); r.layoutVertically()
   r.addSpacer()
   if (!today.length) empty(r, 12)
@@ -1049,6 +1051,9 @@ async function main() {
   }
   if ((q.act === "sheet" || q.act === "pick") && q.id) return runApp({ sheet: q.id })
   if (q.act === "update") { const r = await selfUpdate(); return runApp({ toast: r, tab: "set" }) }
+
+  // 예전(1.0) '앱을 열 때 잔소리' 자동화가 남아 있어도 아무 일 없이 지나가게 합니다. (그 자동화는 지워도 됩니다)
+  if (/^nag(check|show)(\s|$)/i.test(text)) { Script.setShortcutOutput("SKIP"); return }
 
   // 단축어 두 번째 동작: 방금 기록한 결제를 화면 아래 시트로 보여 줍니다.
   if (/^\s*sheet\s*$/i.test(text)) {

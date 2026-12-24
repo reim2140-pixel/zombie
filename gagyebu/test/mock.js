@@ -106,6 +106,12 @@ function widgetHTML(w, width, height, dark) {
       const f = n.font || { name: "system", size: 13 }
       return `<div style="flex:0 1 auto;min-width:0;font-size:${f.size}px;font-weight:${weight(f.name)};${/mono/i.test(f.name) ? "font-family:ui-monospace,monospace;" : ""}color:${col(n.textColor, dark ? "#efefef" : "#191919")};text-align:${n.align};${n.lineLimit === 1 ? "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" : ""}line-height:1.2">${esc(n.text)}</div>`
     }
+    if (n.type === "image") {
+      const sz = n.imageSize || { width: 16, height: 16 }
+      const box = `flex:none;width:${sz.width}px;height:${sz.height}px;`
+      if (n.image && n.image.png) return `<img alt="" src="data:image/png;base64,${n.image.png}" style="${box}display:block">`
+      return `<div title="${esc((n.image && n.image.sf) || "")}" style="${box}border-radius:35%;background:${col(n.tintColor, "#888")}"></div>`
+    }
     const p = n.padding || [0, 0, 0, 0]
     const size = n.size ? (n.size.width ? `width:${n.size.width}px;flex:none;` : "") + (n.size.height ? `height:${n.size.height}px;` : "") : ""
     const align = n.dir === "h" ? { top: "flex-start", center: "center", bottom: "flex-end" }[n.alignC] : "stretch"
