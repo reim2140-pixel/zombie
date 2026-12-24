@@ -42,19 +42,22 @@ h1,h2{margin:0}
 .search input{flex:1;min-width:0;height:44px;border:none;outline:none;background:transparent;color:var(--ink);font-size:16px;-webkit-appearance:none}
 .search input::placeholder,.fld::placeholder{color:var(--sub);opacity:.8}
 /* 카드가 떠 있는 무대 */
-.stage{position:relative;height:290px;overflow:hidden}
+/* 카드 아래 빛은 잘라내지 않고 아래 글자 뒤까지 스르르 옅어지게 둡니다 (잘라내면 가로줄이 생깁니다) */
+.stage{position:relative;height:290px;overflow-x:clip;pointer-events:none}
 .hwrap{position:absolute;left:50%;top:0;width:390px;height:290px;margin-left:-195px}
 .hwrap>i{position:absolute;display:block;border-radius:50%}
 .aura{left:30px;top:28px;width:330px;height:240px;background:radial-gradient(closest-side,var(--g1),var(--g2) 60%,rgba(127,127,160,0));filter:blur(6px)}
 .aura.au{background:radial-gradient(closest-side,var(--gg1),var(--gg2) 60%,rgba(127,127,160,0))}
+.under{left:-5px;top:110px;width:400px;height:270px;background:radial-gradient(closest-side,rgba(139,124,255,.46),rgba(139,124,255,.17) 55%,rgba(139,124,255,0))}
+.under.au{background:radial-gradient(closest-side,var(--gg1),rgba(255,217,138,.1) 55%,rgba(255,217,138,0))}
 .floorg{left:70px;top:248px;width:250px;height:30px;background:radial-gradient(closest-side,var(--g3),rgba(255,155,220,0));filter:blur(4px)}
 .hcard{position:absolute;overflow:hidden}
 .hcard.back{left:122px;top:30px;width:232px;height:146px;border-radius:18px;padding:16px;box-shadow:0 18px 40px var(--cshadow);font-size:13px;font-weight:800;letter-spacing:.04em;text-align:right;transform:perspective(900px) rotateY(20deg) rotateX(10deg) rotateZ(13deg);animation:sway2 7s ease-in-out infinite alternate}
 .hcard.front{left:44px;top:70px;width:292px;height:184px;border-radius:22px;padding:18px 20px;transform:perspective(900px) rotateY(-24deg) rotateX(13deg) rotateZ(-9deg);animation:sway 6s ease-in-out infinite alternate}
 .holo{color:#14122B;background:repeating-linear-gradient(115deg,rgba(255,255,255,.22) 0 2px,rgba(255,255,255,0) 2px 8px),var(--holo)}
-.front.holo{box-shadow:0 1px 0 #E6DCFF,0 2px 0 #CFC2FA,0 3px 0 #B9ABF0,0 4px 0 #A395E3,0 36px 70px rgba(139,124,255,.5),inset 0 0 0 1.5px rgba(255,255,255,.75)}
+.front.holo{box-shadow:0 1px 0 #E6DCFF,0 2px 0 #CFC2FA,0 3px 0 #B9ABF0,0 4px 0 #A395E3,inset 0 0 0 1.5px rgba(255,255,255,.75)}
 .gold{color:#FFD98A;background:repeating-linear-gradient(115deg,rgba(255,217,138,.13) 0 2px,rgba(255,217,138,0) 2px 8px),linear-gradient(135deg,#0E0E16,#2E2E46 45%,#0B0B12)}
-.front.gold{box-shadow:0 1px 0 #C9A85A,0 2px 0 #A88A45,0 3px 0 #8A7035,0 4px 0 #6E5928,0 36px 70px rgba(255,217,138,.3),inset 0 0 0 1.5px rgba(255,217,138,.8)}
+.front.gold{box-shadow:0 1px 0 #C9A85A,0 2px 0 #A88A45,0 3px 0 #8A7035,0 4px 0 #6E5928,inset 0 0 0 1.5px rgba(255,217,138,.8)}
 .back.dark{background:linear-gradient(135deg,#23233A,#4A4A6A 45%,#14141F);border:1px solid rgba(255,255,255,.22);color:#FFD98A}
 .back.holo{opacity:.85}
 .sweep{position:absolute;top:-20px;left:0;width:34%;height:240px;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.75),rgba(255,255,255,0));transform:translateX(-140%) skewX(-20deg);animation:sweep 4.5s ease-in-out infinite}
@@ -74,7 +77,7 @@ h1,h2{margin:0}
 @keyframes sweep{from{transform:translateX(-140%) skewX(-20deg)}to{transform:translateX(260%) skewX(-20deg)}}
 @keyframes tw{from{opacity:.25;transform:scale(.7)}to{opacity:1;transform:scale(1.1)}}
 @keyframes blink{0%,91%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}
-.hero{text-align:center;padding:0 16px}
+.hero{position:relative;z-index:1;text-align:center;padding:0 16px}
 .hero .l{font-size:14px;font-weight:500;color:var(--sub)}
 .hero h1{margin-top:2px;font-family:var(--num);font-weight:800;letter-spacing:-.03em;line-height:1.15;white-space:nowrap}
 .hero h1 .w{font-size:.52em;margin-left:3px}
@@ -484,7 +487,7 @@ function stageHTML(biz, label, amt, mood){
   var d = new Date(D.now), exp = pad2(d.getMonth() + 1) + "/" + String(d.getFullYear()).slice(2);
   var sp = isDark() ? ["#FFE08A","#FF9BDC","#7CFFD8"] : ["#F0B400","#E85DB5","#1FC79A"];
   var wave = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 8a6 6 0 0 1 0 8M12 6a9 9 0 0 1 0 12M16 4a12 12 0 0 1 0 16"></path></svg>';
-  return '<div class="stage" aria-hidden="true"><div class="hwrap"><i class="aura' + (biz ? " au" : "") + '"></i><i class="floorg"></i>' +
+  return '<div class="stage" aria-hidden="true"><div class="hwrap"><i class="under' + (biz ? " au" : "") + '"></i><i class="aura' + (biz ? " au" : "") + '"></i><i class="floorg"></i>' +
     '<div class="hcard back ' + (biz ? "holo" : "dark") + '" style="' + ph(14) + '"></div>' +
     '<div class="hcard front ' + (biz ? "gold" : "holo") + '" style="' + ph(12) + '"><i class="sweep" style="' + ph(4.5) + '"></i>' +
     '<div class="c1"><span>' + (biz ? "사업 통장" : "가계부") + '</span>' + wave + '</div>' +

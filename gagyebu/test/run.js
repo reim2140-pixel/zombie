@@ -222,7 +222,7 @@ async function main() {
   await api.handleUI(u, { type: "setopt", theme: "dark" })
   eq("theme", u.set.theme, "dark")
   const vs = api.viewState(u, { sheet: u.tx[0].id })
-  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.1.1", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
+  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.1.2", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
   // 백업: 복사 → 되돌리기
   await api.handleUI(u, { type: "copybackup" })
   const backup = env0.pasteboard
@@ -396,7 +396,7 @@ async function main() {
     present() { return new Promise((res) => setTimeout(res, 400)) }
   }
   env = await run({ dir, config: { runsInApp: true }, WebView: SilentView })
-  eq("screen that never says hello: explains with the steps", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env.alerts[0] ? env.alerts[0].message : ""), /화면을 띄움/.test(env.alerts[0] ? env.alerts[0].message : ""), /버전 2\.1\.1/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [1, "가계부 화면을 띄우지 못했어요", true, true, true, true])
+  eq("screen that never says hello: explains with the steps", [env.alerts.length, env.alerts[0] && env.alerts[0].title, /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env.alerts[0] ? env.alerts[0].message : ""), /화면을 띄움/.test(env.alerts[0] ? env.alerts[0].message : ""), /버전 2\.1\.2/.test(env.alerts[0] ? env.alerts[0].message : ""), env.completed], [1, "가계부 화면을 띄우지 못했어요", true, true, true, true])
   // 띄우기가 곧바로 끝나 버리는 경우(띄우지 못함): 조용히 끝나지 않고 알려 줍니다
   class FlopView {
     async loadHTML() {}

@@ -129,6 +129,9 @@ async function main() {
     ok("home shows today's total", (await page.textContent(".hero h1")) === api.won(sum(spentToday)) + "원", await page.textContent(".hero h1"))
     ok("theme follows the phone", (await page.getAttribute("html", "data-theme")) === scheme)
     ok("floating cards and eyes are there", (await page.locator(".hcard.front.holo").count()) === 1 && (await page.locator(".hcard.back").count()) === 1 && (await page.locator("#eyes svg").count()) === 1)
+    // 카드 아래 빛이 딱 잘려 가로줄이 생기지 않게: 잘라내지 않고, 크게 번지는 그림자 대신 스스로 옅어지는 빛을 씁니다
+    const glow = await page.evaluate(() => { const st = document.querySelector(".stage"), u = document.querySelector(".under"), h = document.querySelector(".hero"); return { oy: getComputedStyle(st).overflowY, below: Math.round(u.getBoundingClientRect().bottom - st.getBoundingClientRect().bottom), big: /\d{2,}px \d{2,}px/.test(getComputedStyle(document.querySelector(".hcard.front")).boxShadow.replace(/rgba?\([^)]*\)/g, "")), heroAbove: getComputedStyle(h).zIndex === "1" && getComputedStyle(h).position === "relative" } })
+    ok("card glow fades out below the card instead of being cut off", glow.oy === "visible" && glow.below >= 60 && glow.big === false && glow.heroAbove, glow)
     const pc = api.pace(data(), Date.now())
     ok("today's allowance and budget left are shown", (await page.locator(".duo").first().locator(".tile b").allTextContents()).join("|") === (pc.left < 0 ? "+" : "") + api.won(Math.abs(pc.left)) + "원|" + (pc.monthLeft < 0 ? "+" : "") + api.won(Math.abs(pc.monthLeft)) + "원", [await page.locator(".duo").first().locator(".tile b").allTextContents(), pc.left, pc.monthLeft])
     ok("week bars: seven days, today highlighted with its amount", (await page.locator(".wk button").count()) === 7 && (await page.locator(".wk .on em").textContent()) === api.won(sum(spentToday)) && (await page.locator(".wk i.t").count()) === 1, await page.locator(".wk button").count())
