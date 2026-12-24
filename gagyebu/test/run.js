@@ -302,12 +302,12 @@ async function main() {
   {
     // NH농협카드 앱 알림 (아이폰에서 실제로 온 모양, 이름·숫자는 지어낸 것): 가게·금액을 읽고, '총누적'은 금액으로 보지 않습니다
     const d0 = tmp(), nh = (kind, amt, shop, sum) => "NH농협카드\nNH카드1*3*" + kind + "\n김*늘\n" + amt + "\n12/24 23:59\n" + shop + "\n총누적" + sum + "원"
-    const txs = () => JSON.parse(fs.readFileSync(path.join(d0, "gagyebu-data", "data.json"), "utf8")).tx.map((t) => [t.m, t.amt, t.kind, !!t.biz].join("/"))
+    const txs = () => JSON.parse(fs.readFileSync(path.join(d0, "gagyebu-data", "data.json"), "utf8")).tx.map((t) => [t.m, t.amt, t.kind, !!t.biz, t.cx ? "취소됨" : "유효"].join("/"))
     const r1 = await run({ dir: d0, args: { plainTexts: [nh("승인", "1,200원 일시불", "분식집 중구점", "52,475")] } })
     const r2 = await run({ dir: d0, args: { plainTexts: [nh("승인", "120,000원 03개월", "하늘가전", "172,475")] } })
     const r3 = await run({ dir: d0, args: { plainTexts: [nh("취소", "1,200원 일시불", "분식집 중구점", "171,275")] } })
     eq("NH card alerts: payment, instalment and cancellation are read", [r1.result, r2.result, r3.result, txs().join(" ")],
-      ["기록: 분식집 중구점 1,200원 (식비)", "기록: 하늘가전 120,000원 (미분류)", "환불 기록: 분식집 중구점 1,200원", "분식집 중구점/1200/pay/false 하늘가전/120000/pay/false 분식집 중구점/1200/in/false"])
+      ["기록: 분식집 중구점 1,200원 (식비)", "기록: 하늘가전 120,000원 (미분류)", "취소 처리: 분식집 중구점 1,200원", "분식집 중구점/1200/pay/false/취소됨 하늘가전/120000/pay/false/유효"])
   }
   eq("old nag automation is harmless", [env.result, JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length], ["SKIP", logLen])
   // 앱 화면 열기: 내역은 화면을 만들 때 함께 넣습니다. 띄우는 순간과 그 직후에는 화면에 아무 말도 걸지 않습니다
