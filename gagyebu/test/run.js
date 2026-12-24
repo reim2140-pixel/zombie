@@ -291,6 +291,22 @@ async function main() {
   const logLen = JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length
   env = await run({ dir, args: { plainTexts: ["nagcheck 배달의민족"] } })
   eq("old nag automation is harmless", [env.output, JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8")).log.length], ["SKIP", logLen])
+  // 화면은 내역보다 먼저 뜹니다: 처음 넘기는 HTML 에는 내역이 없고(불러오는 중), 읽은 뒤 __boot 로 채웁니다
+  env = await run({ dir, config: { runsInApp: true } })
+  const htmlOnly = env.webviews[0].html.split("\n</html>")[0]
+  eq("screen first, data after", [/var D = \/\*__DATA__\*\/null;/.test(htmlOnly), /window\.__stage&&window\.__stage\("내역을 읽는 중"\)/.test(env.webviews[0].html), /window\.__boot&&window\.__boot\(\{"now":/.test(env.webviews[0].html), /"perf":\{"cloud":0,"html":\d+,"load":\d+,"wait":0,"total":\d+\}/.test(env.webviews[0].html)], [true, true, true, true])
+  // 아이클라우드에 둔 경우: 이미 내려받아 둔 파일이면 '내려받기'를 기다리지 않고, 아니면 기다립니다
+  const cdir = path.join(tmp(), "Mobile Documents", "iCloud~dk~simonbs~Scriptable", "Documents")
+  await run({ dir: cdir, args: { plainTexts: ["출금 3,000원\n입출금통장(1234) → 김밥천국"] } })
+  env = await run({ dir: cdir, downloaded: true })
+  eq("icloud: no waiting when already on the phone", env.downloads, 0)
+  env = await run({ dir: cdir, downloaded: false })
+  eq("icloud: waits when not downloaded", env.downloads > 0, true)
+  env = await run({ dir: cdir })
+  eq("icloud: older app without the check still waits", env.downloads > 0, true)
+  env = await run({ dir })
+  eq("local: never asks icloud", env.downloads, 0)
+
   // 업데이트: 새 코드를 내려받아 자기 파일을 바꿉니다
   const self = path.join(dir, "가계부.js")
   const code = fs.readFileSync(CODE_PATH, "utf8")

@@ -29,7 +29,7 @@ class ListWidget extends WStack { constructor() { super(); this.dir = "v"; this.
 function makeEnv(opts) {
   const dir = opts.dir
   fs.mkdirSync(dir, { recursive: true })
-  const env = { notifications: [], removed: [], removedPending: [], output: undefined, widget: null, opened: [], pasteboard: "", webviews: [], completed: false }
+  const env = { notifications: [], removed: [], removedPending: [], output: undefined, widget: null, opened: [], pasteboard: "", webviews: [], completed: false, downloads: 0 }
   const fm = {
     fileExists: (p) => fs.existsSync(p),
     readString: (p) => fs.readFileSync(p, "utf8"),
@@ -40,9 +40,10 @@ function makeEnv(opts) {
     joinPath: (a, b) => path.join(a, b),
     documentsDirectory: () => dir,
     modificationDate: (p) => fs.statSync(p).mtime,
-    downloadFileFromiCloud: async () => {},
+    downloadFileFromiCloud: async () => { env.downloads++ },
     listContents: (p) => fs.readdirSync(p),
   }
+  if (opts.downloaded !== undefined) fm.isFileDownloaded = () => opts.downloaded
   class Notification {
     constructor() { this.actions = []; this.userInfo = {}; this.when = null }
     addAction(title, url) { this.actions.push({ title, url }) }
@@ -55,7 +56,8 @@ function makeEnv(opts) {
   class Request { constructor(url) { this.url = url } async loadString() { if (opts.request) return opts.request(this.url); throw new Error("no network") } }
   const WebViewClass = opts.WebView || class {
     async loadHTML(html) { this.html = html; env.webviews.push(this) }
-    evaluateJavaScript() { return new Promise(() => {}) }
+    // 화면에 넘긴 내용(__boot 등)은 html 뒤에 붙여 두어 시험에서 찾아볼 수 있게 합니다. 화면의 답을 기다리는 호출은 끝나지 않습니다.
+    evaluateJavaScript(js, wait) { if (wait) return new Promise(() => {}); this.html += "\n" + js; return Promise.resolve(1) }
     async present() {}
   }
   const globals = {

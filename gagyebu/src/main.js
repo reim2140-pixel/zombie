@@ -508,7 +508,7 @@ function maenunLines(data, now, biz) {
 
 // ---------- 저장소 ----------
 const Store = {
-  fm: null, dir: "", path: "", bak: "", inbox: "", file: "", snapDir: "", cloud: false,
+  fm: null, dir: "", path: "", bak: "", inbox: "", file: "", snapDir: "", cloud: false, waited: 0,
   init() {
     if (this.fm) return
     const file = (typeof module !== "undefined" && module.filename) || ""
@@ -524,10 +524,14 @@ const Store = {
     this.inbox = fm.joinPath(this.dir, "inbox.txt")
     this.snapDir = fm.joinPath(this.dir, "backup")
   },
+  // iCloud 에 있는 파일은 '내려받기'를 기다려야 할 때가 있는데, 연결이 느리면 여기서 오래 멈춥니다.
+  // 이미 아이폰에 내려와 있는 파일이면 기다리지 않고 바로 읽습니다.
   async readText(p) {
     const fm = this.fm
     if (!fm.fileExists(p)) return null
-    try { await fm.downloadFileFromiCloud(p) } catch (e) {}
+    let wait = this.cloud
+    try { if (wait && typeof fm.isFileDownloaded === "function" && fm.isFileDownloaded(p)) wait = false } catch (e) {}
+    if (wait) { const t = Date.now(); try { await fm.downloadFileFromiCloud(p) } catch (e) {} this.waited += Date.now() - t }
     return fm.readString(p)
   },
   async load() {
@@ -1019,14 +1023,34 @@ async function handleUI(data, msg) {
     default: return ""
   }
 }
+// 화면을 먼저 띄운 다음(불러오는 중) 내역을 읽어 채웁니다. 읽는 데 오래 걸려도 빈 화면만 보이지 않게 하려는 것입니다.
 async function runApp(extra) {
-  let data = await Store.load()
-  if (extra && extra.sheet) await clearAsk(extra.sheet)
-  const again = reread(data)
-  if (again) { Store.save(data); extra = Object.assign({}, extra); if (!extra.toast) extra.toast = "놓친 알림 " + again + "건을 다시 읽어 적었어요" }
+  const t0 = Date.now()
+  const perf = { cloud: Store.cloud ? 1 : 0 }
   const wv = new WebView()
-  await wv.loadHTML(UI_HTML.replace("/*__DATA__*/null", () => safeJSON(viewState(data, extra))))
+  await wv.loadHTML(UI_HTML)
+  perf.html = Date.now() - t0
   let open = true
+  const closed = Promise.resolve(wv.present(true)).then(() => { open = false }, () => { open = false })
+  const tell = async (fn, arg) => { try { await wv.evaluateJavaScript("window." + fn + "&&window." + fn + "(" + arg + ")", false) } catch (e) {} }
+  let data
+  try {
+    await tell("__stage", JSON.stringify("내역을 읽는 중"))
+    const t1 = Date.now()
+    data = await Store.load()
+    perf.load = Date.now() - t1
+    perf.wait = Store.waited
+    if (extra && extra.sheet) await clearAsk(extra.sheet)
+    const again = reread(data)
+    if (again) { Store.save(data); extra = Object.assign({}, extra); if (!extra.toast) extra.toast = "놓친 알림 " + again + "건을 다시 읽어 적었어요" }
+    const view = viewState(data, Object.assign({}, extra, { perf }))
+    perf.total = Date.now() - t0
+    await tell("__boot", safeJSON(view))
+  } catch (e) {
+    await tell("__fail", JSON.stringify(String(e && e.message ? e.message : e)))
+    await closed
+    return
+  }
   const pump = async () => {
     while (open) {
       let raw
@@ -1040,8 +1064,7 @@ async function runApp(extra) {
     }
   }
   pump()
-  await wv.present(true)
-  open = false
+  await closed
   try { await scheduleReminders(await Store.load(), Date.now()) } catch (e) {}
 }
 

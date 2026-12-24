@@ -511,7 +511,7 @@ function maenunLines(data, now, biz) {
 
 // ---------- 저장소 ----------
 const Store = {
-  fm: null, dir: "", path: "", bak: "", inbox: "", file: "", snapDir: "", cloud: false,
+  fm: null, dir: "", path: "", bak: "", inbox: "", file: "", snapDir: "", cloud: false, waited: 0,
   init() {
     if (this.fm) return
     const file = (typeof module !== "undefined" && module.filename) || ""
@@ -527,10 +527,14 @@ const Store = {
     this.inbox = fm.joinPath(this.dir, "inbox.txt")
     this.snapDir = fm.joinPath(this.dir, "backup")
   },
+  // iCloud 에 있는 파일은 '내려받기'를 기다려야 할 때가 있는데, 연결이 느리면 여기서 오래 멈춥니다.
+  // 이미 아이폰에 내려와 있는 파일이면 기다리지 않고 바로 읽습니다.
   async readText(p) {
     const fm = this.fm
     if (!fm.fileExists(p)) return null
-    try { await fm.downloadFileFromiCloud(p) } catch (e) {}
+    let wait = this.cloud
+    try { if (wait && typeof fm.isFileDownloaded === "function" && fm.isFileDownloaded(p)) wait = false } catch (e) {}
+    if (wait) { const t = Date.now(); try { await fm.downloadFileFromiCloud(p) } catch (e) {} this.waited += Date.now() - t }
     return fm.readString(p)
   },
   async load() {
@@ -1022,14 +1026,34 @@ async function handleUI(data, msg) {
     default: return ""
   }
 }
+// 화면을 먼저 띄운 다음(불러오는 중) 내역을 읽어 채웁니다. 읽는 데 오래 걸려도 빈 화면만 보이지 않게 하려는 것입니다.
 async function runApp(extra) {
-  let data = await Store.load()
-  if (extra && extra.sheet) await clearAsk(extra.sheet)
-  const again = reread(data)
-  if (again) { Store.save(data); extra = Object.assign({}, extra); if (!extra.toast) extra.toast = "놓친 알림 " + again + "건을 다시 읽어 적었어요" }
+  const t0 = Date.now()
+  const perf = { cloud: Store.cloud ? 1 : 0 }
   const wv = new WebView()
-  await wv.loadHTML(UI_HTML.replace("/*__DATA__*/null", () => safeJSON(viewState(data, extra))))
+  await wv.loadHTML(UI_HTML)
+  perf.html = Date.now() - t0
   let open = true
+  const closed = Promise.resolve(wv.present(true)).then(() => { open = false }, () => { open = false })
+  const tell = async (fn, arg) => { try { await wv.evaluateJavaScript("window." + fn + "&&window." + fn + "(" + arg + ")", false) } catch (e) {} }
+  let data
+  try {
+    await tell("__stage", JSON.stringify("내역을 읽는 중"))
+    const t1 = Date.now()
+    data = await Store.load()
+    perf.load = Date.now() - t1
+    perf.wait = Store.waited
+    if (extra && extra.sheet) await clearAsk(extra.sheet)
+    const again = reread(data)
+    if (again) { Store.save(data); extra = Object.assign({}, extra); if (!extra.toast) extra.toast = "놓친 알림 " + again + "건을 다시 읽어 적었어요" }
+    const view = viewState(data, Object.assign({}, extra, { perf }))
+    perf.total = Date.now() - t0
+    await tell("__boot", safeJSON(view))
+  } catch (e) {
+    await tell("__fail", JSON.stringify(String(e && e.message ? e.message : e)))
+    await closed
+    return
+  }
   const pump = async () => {
     while (open) {
       let raw
@@ -1043,8 +1067,7 @@ async function runApp(extra) {
     }
   }
   pump()
-  await wv.present(true)
-  open = false
+  await closed
   try { await scheduleReminders(await Store.load(), Date.now()) } catch (e) {}
 }
 
@@ -1225,6 +1248,9 @@ const UI_HTML = [
   ".ra{font-family:var(--num);font-size:14px;font-weight:700;flex:none;white-space:nowrap}.ra .w{font-size:12px}",
   ".ra.plus{color:var(--good)}.cx b,.cx .ra{text-decoration:line-through;opacity:.55}",
   ".more{display:block;width:100%;height:44px;font-size:13px;font-weight:800;color:var(--accent);text-align:left;padding:0 4px}",
+  "#dock:empty{display:none}",
+  ".boot{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:0 34px 80px;text-align:center;color:var(--sub);font-size:14px;line-height:1.55}",
+  ".boot b{color:var(--ink);font-size:18px;font-weight:800;margin-top:14px}.boot #boot-h{font-size:12.5px;min-height:40px}",
   ".empty{display:flex;flex-direction:column;align-items:center;gap:14px;padding:30px 10px 10px;color:var(--sub);font-size:14px;text-align:center;line-height:1.55}",
   ".tiles{display:flex;gap:12px;margin:12px 20px 0;padding:18px;border-radius:26px;background:var(--panel)}",
   ".tiles div{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}",
@@ -1358,9 +1384,9 @@ const UI_HTML = [
   "window.__q = []; window.__waiting = false;",
   "window.__pump = function(){ if (window.__q.length) completion(window.__q.shift()); else window.__waiting = true; };",
   "function send(msg){ var s = JSON.stringify(msg); if (window.__waiting){ window.__waiting = false; completion(s); } else window.__q.push(s); }",
-  "window.__setData = function(d){ grabEdit(); grabPay(); D = d; if (d.toast) toast(d.toast); render(); return 1; };",
+  "window.__setData = function(d){ if (!D) return 0; grabEdit(); grabPay(); D = d; if (d.toast) toast(d.toast); render(); return 1; };",
   "// 다른 앱에 갔다 돌아오면(그 사이 알림으로 내역이 적혔을 수 있으니) 최신 내용으로 다시 그립니다.",
-  "document.addEventListener(\"visibilitychange\", function(){ if (!document.hidden) send({ type: \"refresh\" }); });",
+  "document.addEventListener(\"visibilitychange\", function(){ if (D && !document.hidden) send({ type: \"refresh\" }); });",
   "",
   "// ---------- 도구 ----------",
   "var DAY = 86400000, WD = [\"일\",\"월\",\"화\",\"수\",\"목\",\"금\",\"토\"];",
@@ -1443,7 +1469,7 @@ const UI_HTML = [
   "// ---------- 화면 상태 ----------",
   "var S = { tab: \"home\", space: \"p\", ym: \"\", mode: \"list\", q: \"\", day: \"\", sheet: null, say: 0, all: false, budAll: false };",
   "function theme(){",
-  "  var t = D.set.theme, dark = t === \"dark\" || (t !== \"light\" && window.matchMedia && matchMedia(\"(prefers-color-scheme: dark)\").matches);",
+  "  var t = D ? D.set.theme : \"auto\", dark = t === \"dark\" || (t !== \"light\" && window.matchMedia && matchMedia(\"(prefers-color-scheme: dark)\").matches);",
   "  document.documentElement.dataset.theme = dark ? \"dark\" : \"light\";",
   "}",
   "var toastTimer;",
@@ -1721,7 +1747,7 @@ const UI_HTML = [
   "  var ba = D.backupAt ? new Date(D.backupAt) : null;",
   "  h += '<section class=\"box\"><h2>백업</h2><div class=\"note\">' + (ba ? \"마지막 백업 · \" + (ba.getMonth() + 1) + \"월 \" + ba.getDate() + \"일 \" + hhmm(D.backupAt) + (D.backupWhere ? \" · \" + esc(D.backupWhere) : \"\") : \"하루에 한 번 자동으로 백업해요 (최근 14일)\") + '</div><div class=\"btns\"><button class=\"b\" data-act=\"copybackup\">백업 내용 복사</button><button class=\"b\" data-act=\"restore\">되돌리기</button></div></section>';",
   "  h += '<section class=\"box\"><h2>내보내기</h2><div class=\"btns\"><button class=\"b\" data-act=\"csv\" data-v=\"personal\">개인 내역</button><button class=\"b\" data-act=\"csv\" data-v=\"biz\">사업 내역</button><button class=\"b\" data-act=\"csv\" data-v=\"buy\">매입 장부</button></div><div class=\"note\">복사한 뒤 엑셀이나 메모에 붙여넣으면 돼요.</div></section>';",
-  "  h += '<section class=\"box\"><h2>도움말</h2><div class=\"btns\"><button class=\"b\" data-act=\"help\">단축어 연결 방법</button><button class=\"b\" data-act=\"log\">알림 기록</button></div><div class=\"btns\"><button class=\"b\" data-act=\"update\">업데이트 확인</button></div><div class=\"note\">버전 ' + esc(D.version) + ' · 데이터는 이 아이폰 안에만 저장돼요.</div></section>';",
+  "  h += '<section class=\"box\"><h2>도움말</h2><div class=\"btns\"><button class=\"b\" data-act=\"help\">단축어 연결 방법</button><button class=\"b\" data-act=\"log\">알림 기록</button></div><div class=\"btns\"><button class=\"b\" data-act=\"update\">업데이트 확인</button></div><div class=\"note\">버전 ' + esc(D.version) + ' · 데이터는 이 아이폰 안에만 저장돼요.' + (PERF ? '<br>여는 데 ' + sec1(PERF.total) + ' (화면 ' + sec1(PERF.html) + ' · 내역 읽기 ' + sec1(PERF.load) + (PERF.wait > 200 ? ' · 그중 아이클라우드 기다림 ' + sec1(PERF.wait) : \"\") + ') · 저장 위치 ' + (PERF.cloud ? \"아이클라우드\" : \"아이폰\") : \"\") + '</div></section>';",
   "  return h;",
   "}",
   "",
@@ -1844,6 +1870,7 @@ const UI_HTML = [
   "  pk.style.bottom = (kb + el.offsetHeight - 24) + \"px\";",
   "  pk.style.visibility = kb > 0 || el.offsetHeight > window.innerHeight * .72 ? \"hidden\" : \"visible\";",
   "}",
+  "function sec1(ms){ return (Math.round((ms || 0) / 100) / 10) + \"초\"; }",
   "function codes(x){ var o = [], i; x = String(x || \"\"); for (i = 0; i < x.length && i < 10; i++) o.push(x.charCodeAt(i).toString(16)); return o.join(\" \"); }",
   "function openSheet(sh){ grabEdit(); S.sheet = sh; $(\"sheet\").scrollTop = 0; renderSheet(); }",
   "function closeSheet(){ if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); S.sheet = null; renderSheet(); }",
@@ -1948,7 +1975,7 @@ const UI_HTML = [
   "};",
   "document.addEventListener(\"click\", function(e){",
   "  var el = e.target.closest ? e.target.closest(\"[data-act]\") : null;",
-  "  if (!el || el.disabled) return;",
+  "  if (!D || !el || el.disabled) return;",
   "  var f = ACT[el.dataset.act]; if (f) f(el.dataset, el);",
   "});",
   "// 시트를 손가락으로 아래로 쓸어내리면 닫힙니다. (글자 칸 위에서 시작했거나, 시트 안을 아래로 읽어 내려간 상태에서는 평소처럼 움직여요)",
@@ -1993,7 +2020,7 @@ const UI_HTML = [
   "  var vvFix = function(){ var vv = window.visualViewport, kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop); document.documentElement.style.setProperty(\"--kb\", kb + \"px\"); if (S.sheet) placePeek(); };",
   "  visualViewport.addEventListener(\"resize\", vvFix); visualViewport.addEventListener(\"scroll\", vvFix);",
   "}",
-  "if (window.matchMedia) { var mq = matchMedia(\"(prefers-color-scheme: dark)\"), onMq = function(){ grabEdit(); grabPay(); render(); }; if (mq.addEventListener) mq.addEventListener(\"change\", onMq); else if (mq.addListener) mq.addListener(onMq); }",
+  "if (window.matchMedia) { var mq = matchMedia(\"(prefers-color-scheme: dark)\"), onMq = function(){ if (!D) { theme(); return; } grabEdit(); grabPay(); render(); }; if (mq.addEventListener) mq.addEventListener(\"change\", onMq); else if (mq.addListener) mq.addListener(onMq); }",
   "// 매눈 한마디는 몇 초마다 바뀝니다",
   "setInterval(function(){",
   "  if (S.tab !== \"home\" || S.sheet || !$(\"say\")) return;",
@@ -2003,14 +2030,33 @@ const UI_HTML = [
   "}, 6000);",
   "",
   "// ---------- 시작 ----------",
-  "if (D.tab) S.tab = D.tab;",
-  "if (D.space) S.space = D.space;",
-  "var first = D.sheet ? find(D.sheet) : null;",
-  "if (first) S.space = first.biz ? \"b\" : \"p\";",
-  "render();",
-  "if (D.toast) setTimeout(function(){ toast(D.toast); }, 300);",
-  "// 결제 직후에 열렸다면: 화면이 뜬 뒤 시트가 아래에서 올라옵니다",
-  "if (first) setTimeout(function(){ openSheet({ type: \"pay\", id: first.id }); }, 350);",
+  "// 앱은 화면부터 띄우고(불러오는 중) 내역을 다 읽으면 __boot 로 넘겨줍니다. 읽기가 느려도 빈 화면만 보이지 않게 하려는 것입니다.",
+  "var PERF = null, bootAt = Date.now(), bootTimer = 0;",
+  "function start(){",
+  "  if (D.perf) PERF = D.perf;",
+  "  if (D.tab) S.tab = D.tab;",
+  "  if (D.space) S.space = D.space;",
+  "  var first = D.sheet ? find(D.sheet) : null;",
+  "  if (first) S.space = first.biz ? \"b\" : \"p\";",
+  "  render();",
+  "  if (D.toast) setTimeout(function(){ toast(D.toast); }, 300);",
+  "  // 결제 직후에 열렸다면: 화면이 뜬 뒤 시트가 아래에서 올라옵니다",
+  "  if (first) setTimeout(function(){ openSheet({ type: \"pay\", id: first.id }); }, 350);",
+  "}",
+  "function bootTick(){",
+  "  var sec = Math.round((Date.now() - bootAt) / 1000), t = $(\"boot-t\"), h = $(\"boot-h\");",
+  "  if (t) t.textContent = sec >= 3 ? sec + \"초째\" : \"\";",
+  "  if (h) h.textContent = sec >= 8 ? \"오래 걸리면 아이클라우드에서 내역 파일을 받는 중일 수 있어요. 와이파이나 데이터 연결을 확인해 주세요.\" : \"\";",
+  "}",
+  "function bootScreen(){",
+  "  theme();",
+  "  $(\"view\").innerHTML = '<div class=\"boot\">' + eyes(\"watch\", 120, \"blink\") + '<b>가계부를 여는 중</b><span id=\"boot-s\">화면을 준비하는 중</span><span id=\"boot-t\"></span><span id=\"boot-h\"></span></div>';",
+  "  bootTimer = setInterval(bootTick, 1000);",
+  "}",
+  "window.__stage = function(x){ var e = $(\"boot-s\"); if (e) e.textContent = x; return 1; };",
+  "window.__fail = function(x){ clearInterval(bootTimer); var v = $(\"view\"); if (v) v.innerHTML = '<div class=\"boot\">' + eyes(\"glare\", 120) + '<b>가계부를 열지 못했어요</b><span>' + esc(x) + '</span><span>닫았다가 다시 열어주세요.</span></div>'; return 1; };",
+  "window.__boot = function(d){ if (D) return 0; clearInterval(bootTimer); D = d; start(); return 1; };",
+  "if (D) start(); else bootScreen();",
   "</script>",
   "</body>",
   "</html>",
