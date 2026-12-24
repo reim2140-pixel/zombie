@@ -1,0 +1,107 @@
+// Scriptable 앱 없이 스크립트를 돌려 보기 위한 가짜 환경 (테스트 전용)
+const fs = require("fs")
+const path = require("path")
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
+
+class Color {
+  constructor(hex, alpha) { this.hex = hex; this.alpha = alpha === undefined ? 1 : alpha }
+  static dynamic(l, d) { const c = new Color(l.hex); c.dark = d.hex; return c }
+}
+const Font = new Proxy({}, { get: (_, name) => (size) => ({ name: String(name), size: size || 13 }) })
+class Size { constructor(w, h) { this.width = w; this.height = h } }
+class WText {
+  constructor(text) { this.type = "text"; this.text = text; this.lineLimit = 0; this.align = "left" }
+  leftAlignText() { this.align = "left" } centerAlignText() { this.align = "center" } rightAlignText() { this.align = "right" }
+}
+class WStack {
+  constructor() { this.type = "stack"; this.children = []; this.dir = "h"; this.spacing = 0; this.alignC = "top" }
+  addText(t) { const x = new WText(t); this.children.push(x); return x }
+  addSpacer(len) { const x = { type: "spacer", length: len === undefined ? null : len }; this.children.push(x); return x }
+  addStack() { const x = new WStack(); this.children.push(x); return x }
+  setPadding(t, l, b, r) { this.padding = [t, l, b, r] }
+  layoutHorizontally() { this.dir = "h" } layoutVertically() { this.dir = "v" }
+  centerAlignContent() { this.alignC = "center" } topAlignContent() { this.alignC = "top" } bottomAlignContent() { this.alignC = "bottom" }
+}
+class ListWidget extends WStack { constructor() { super(); this.dir = "v"; this.padding = [16, 16, 16, 16] } }
+
+function makeEnv(opts) {
+  const dir = opts.dir
+  fs.mkdirSync(dir, { recursive: true })
+  const env = { notifications: [], removed: [], output: undefined, widget: null, opened: [], pasteboard: "", webviews: [], completed: false }
+  const fm = {
+    fileExists: (p) => fs.existsSync(p),
+    readString: (p) => fs.readFileSync(p, "utf8"),
+    writeString: (p, s) => fs.writeFileSync(p, s),
+    createDirectory: (p) => fs.mkdirSync(p, { recursive: true }),
+    remove: (p) => fs.rmSync(p, { recursive: true, force: true }),
+    copy: (a, b) => fs.copyFileSync(a, b),
+    joinPath: (a, b) => path.join(a, b),
+    documentsDirectory: () => dir,
+    modificationDate: (p) => fs.statSync(p).mtime,
+    downloadFileFromiCloud: async () => {},
+  }
+  class Notification {
+    constructor() { this.actions = []; this.userInfo = {} }
+    addAction(title, url) { this.actions.push({ title, url }) }
+    async schedule() { env.notifications.push(this) }
+    static async removeDelivered(ids) { env.removed.push(...ids) }
+  }
+  class Alert { addAction() {} async present() { return 0 } }
+  class Request { constructor(url) { this.url = url } async loadString() { if (opts.request) return opts.request(this.url); throw new Error("no network") } }
+  const WebViewClass = opts.WebView || class {
+    async loadHTML(html) { this.html = html; env.webviews.push(this) }
+    evaluateJavaScript() { return new Promise(() => {}) }
+    async present() {}
+  }
+  const globals = {
+    module: { filename: path.join(dir, "가계부.js"), exports: {} },
+    args: Object.assign({ plainTexts: [], shortcutParameter: null, queryParameters: {}, widgetParameter: null }, opts.args || {}),
+    config: Object.assign({ runsInApp: false, runsInWidget: false, runsWithSiri: false, widgetFamily: null }, opts.config || {}),
+    Script: { name: () => "가계부", complete: () => { env.completed = true }, setShortcutOutput: (v) => { env.output = v }, setWidget: (w) => { env.widget = w } },
+    FileManager: { local: () => fm, iCloud: () => fm },
+    Notification, Alert, Request, Color, Font, Size, ListWidget,
+    WebView: WebViewClass,
+    Safari: { open: (u) => env.opened.push(u) },
+    Pasteboard: { copy: (s) => { env.pasteboard = s } },
+    URLScheme: { forRunningScript: () => "scriptable:///run/%EA%B0%80%EA%B3%84%EB%B6%80" },
+    console,
+  }
+  return { env, globals }
+}
+
+const CODE = () => fs.readFileSync(path.join(__dirname, "..", "gagyebu.js"), "utf8")
+
+// 스크립트의 함수들만 꺼내 씁니다 (main 은 실행하지 않음).
+async function load(opts) {
+  const { env, globals } = makeEnv(opts)
+  const names = Object.keys(globals).concat("__GAGYEBU_TEST__")
+  await new AsyncFunction(...names, CODE())(...Object.values(globals), true)
+  return { env, api: globals.module.exports, globals }
+}
+// 스크립트를 실제처럼 처음부터 끝까지 한 번 실행합니다.
+async function run(opts) {
+  const { env, globals } = makeEnv(opts)
+  await new AsyncFunction(...Object.keys(globals), CODE())(...Object.values(globals))
+  return env
+}
+
+// 위젯 미리보기: 가짜 위젯 트리를 HTML 로 그립니다.
+function widgetHTML(w, width, height, dark) {
+  const col = (c, fb) => (c ? (dark && c.dark ? c.dark : c.hex) : fb)
+  const weight = (n) => (/bold|heavy|black/i.test(n) ? 700 : /semibold/i.test(n) ? 600 : /medium/i.test(n) ? 500 : 400)
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+  const node = (n, parentDir) => {
+    if (n.type === "spacer") return n.length === null ? '<div style="flex:1 1 0"></div>' : `<div style="flex:none;${parentDir === "h" ? "width" : "height"}:${n.length}px"></div>`
+    if (n.type === "text") {
+      const f = n.font || { name: "system", size: 13 }
+      return `<div style="flex:0 1 auto;min-width:0;font-size:${f.size}px;font-weight:${weight(f.name)};${/mono/i.test(f.name) ? "font-family:ui-monospace,monospace;" : ""}color:${col(n.textColor, dark ? "#efefef" : "#191919")};text-align:${n.align};${n.lineLimit === 1 ? "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" : ""}line-height:1.2">${esc(n.text)}</div>`
+    }
+    const p = n.padding || [0, 0, 0, 0]
+    const size = n.size ? (n.size.width ? `width:${n.size.width}px;flex:none;` : "") + (n.size.height ? `height:${n.size.height}px;` : "") : ""
+    const align = n.dir === "h" ? { top: "flex-start", center: "center", bottom: "flex-end" }[n.alignC] : "stretch"
+    return `<div style="display:flex;flex-direction:${n.dir === "h" ? "row" : "column"};gap:${n.spacing || 0}px;align-items:${align};padding:${p[0]}px ${p[3]}px ${p[2]}px ${p[1]}px;${size}${parentDir === "h" && !n.size ? "flex:1 1 auto;min-width:0;" : ""}${parentDir === "v" ? "align-self:stretch;" : ""}">${n.children.map((c) => node(c, n.dir)).join("")}</div>`
+  }
+  return `<div style="width:${width}px;height:${height}px;border-radius:22px;overflow:hidden;background:${col(w.backgroundColor, dark ? "#191919" : "#fff")};display:flex;flex-direction:column;font-family:-apple-system,'Noto Sans KR','Noto Sans CJK KR',sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.18)"><div style="flex:1;display:flex;flex-direction:column;min-height:0">${node(Object.assign(Object.create(Object.getPrototypeOf(w)), w, { size: null }), "v").replace('style="', 'style="flex:1;')}</div></div>`
+}
+
+module.exports = { makeEnv, load, run, widgetHTML }
