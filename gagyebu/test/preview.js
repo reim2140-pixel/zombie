@@ -55,6 +55,7 @@ async function seed(dir) {
   const tao = d.tx.find((t) => t.amt === 600000 && t.biz)
   if (tao) await api.handleUI(d, { type: "setitems", id: tao.id, items: [{ n: "미니 가습기", q: 200 }] })
   await api.handleUI(d, { type: "budget", total: 500000, cats: { 식비: 300000, 쇼핑: 50000, 카페: 20000 } })
+  d.set.look = 1 // '화면이 잘 보이나요?' 는 이미 답한 것으로 둡니다 (그 질문은 run.js 에서 시험합니다)
   api.Store.save(d)
   return api
 }
@@ -69,12 +70,14 @@ async function main() {
     const errors = []
     page.on("pageerror", (e) => errors.push(String(e)))
     page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()) })
-    let dismiss
+    let dismiss, lastProbe = ""
     class WebView {
       async loadHTML(html) { await page.setContent(html) }
       evaluateJavaScript(js, useCallback) {
         if (useCallback) return page.evaluate((code) => new Promise((res) => { window.completion = res; (0, eval)(code) }), js)
-        return page.evaluate((code) => (0, eval)(code), js)
+        const r = page.evaluate((code) => (0, eval)(code), js)
+        if (/__probe/.test(js)) r.then((v) => { lastProbe = v }, () => {})
+        return r
       }
       present() { return new Promise((res) => { dismiss = res }) }
     }
@@ -99,7 +102,7 @@ async function main() {
     const sum = (l) => l.reduce((s, t) => s + t.amt, 0)
 
     // ===== 1. 앱을 그냥 열었을 때 =====
-    const done = run({ dir, config: { runsInApp: true }, WebView })
+    const done = run({ dir, realTimers: true, config: { runsInApp: true }, WebView })
     await page.waitForSelector(".hero")
     const spentToday = data().tx.filter((t) => api.isSpend(t) && api.dayKey(t.ts) === today)
     ok("home shows today's total", (await page.textContent(".hero h1")) === api.won(sum(spentToday)) + "원", await page.textContent(".hero h1"))
@@ -310,11 +313,12 @@ async function main() {
     ok("no page errors", errors.length === 0, errors)
     dismiss(); await done
     // 닫으면 화면 쪽도 일을 멈춥니다: 움직이던 화면을 비우고, 기다리던 것을 끝냅니다
+    ok("page reports that it is visible and painting", (() => { try { const p = JSON.parse(lastProbe); return p.vis === "visible" && p.h > 0 && p.raf > 0 } catch (e) { return false } })(), lastProbe)
     ok("closing stops the page", await page.evaluate(() => document.getElementById("app").innerHTML === "" && window.__waiting === false))
 
     // ===== 2. 결제 알림이 온 순간: 앱이 열리고 아래에서 시트가 올라옵니다 =====
     errors.length = 0
-    let d2 = run({ dir, config: { runsInApp: true }, args: { plainTexts: ["카카오페이\n배달의민족에서 19,800원 결제 완료"] }, WebView })
+    let d2 = run({ dir, realTimers: true, config: { runsInApp: true }, args: { plainTexts: ["카카오페이\n배달의민족에서 19,800원 결제 완료"] }, WebView })
     await page.waitForSelector(".hero")
     ok("sheet is not there at first, then slides up", (await page.getAttribute("#sheet", "class")) !== "on")
     await sheetOpen(); await page.waitForSelector("#peek.on")
@@ -334,7 +338,7 @@ async function main() {
     // 단축어 2단계: ① 기록(화면 없이) → 결과가 SHEET 로 시작 → ② sheet 로 앱 열기
     const env = await run({ dir, args: { plainTexts: ["출금 7,700원\n체크카드(1234) | 처음가본집"] } })
     ok("step 1 says SHEET", String(env.output).startsWith("SHEET"), env.output)
-    d2 = run({ dir, config: { runsInApp: true }, args: { plainTexts: ["sheet"] }, WebView })
+    d2 = run({ dir, realTimers: true, config: { runsInApp: true }, args: { plainTexts: ["sheet"] }, WebView })
     await sheetOpen(); await page.waitForSelector("#peek.on")
     ok("step 2 opens the sheet for that payment", (await page.textContent("#sheet .sh .rt b")) === "처음가본집" && (await page.locator("#sheet .cc").count()) >= 11)
     await page.waitForTimeout(1000)
@@ -345,7 +349,7 @@ async function main() {
     dismiss(); await d2
 
     // 사업 결제가 온 순간
-    d2 = run({ dir, config: { runsInApp: true }, args: { plainTexts: ["출금 420,000원\n개인사업자통장(5678) → 1688구매대행"] }, WebView })
+    d2 = run({ dir, realTimers: true, config: { runsInApp: true }, args: { plainTexts: ["출금 420,000원\n개인사업자통장(5678) → 1688구매대행"] }, WebView })
     await sheetOpen(); await page.waitForSelector("#items")
     ok("business pay sheet opens on the business side with funds left", (await page.textContent("#sheet .bubble")).startsWith("사업 자금 ") && (await page.locator('[data-act="space"][data-v="b"].on').count()) === 1, await page.textContent("#sheet .bubble"))
     await page.waitForTimeout(1000)

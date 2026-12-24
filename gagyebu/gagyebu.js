@@ -3,7 +3,9 @@
 // icon-color: deep-purple; icon-glyph: credit-card;
 // ===== 자동 가계부 (GAGYEBU_SCRIPT_MARK) =====
 // Scriptable 앱에서 돌아가는 스크립트입니다. 데이터는 아이폰 안(스크립트 폴더의 gagyebu-data)에만 저장됩니다.
-const VERSION = "2.0.1"
+const VERSION = "2.0.2"
+// 화면이 눈으로도 잘 보이는지 한 번만 물어보기 위한 표시 (다시 물어봐야 할 때만 숫자를 올립니다)
+const LOOK = 1
 const UPDATE_URL = "https://raw.githubusercontent.com/reim2140-pixel/zombie/claude/sleepy-dirac-3yqk5q/gagyebu/gagyebu.js"
 const DATA_DIR = "gagyebu-data"
 const EXCLUDE = "제외"
@@ -515,29 +517,32 @@ const pause = (ms) => new Promise((res) => { try { Timer.schedule(ms, false, () 
 // 오래 걸릴 수 있는 일은 정해진 시간까지만 기다립니다. 실패해도 멈추지 않습니다.
 const within = (p, ms) => Promise.race([Promise.resolve(p).then((v) => v, () => null), pause(ms)])
 // 여는 과정 기록: 앱이 열리지 않을 때 어디서 멈췄는지 알 수 있게, 단계마다 걸린 시간을 적어 둡니다.
-const TRAIL = { t0: 0, list: [], alive: false, done: false }
+const TRAIL = { t0: 0, list: [], alive: false, visible: false, done: false, alerting: false }
 function trail(text) {
   const t = Date.now()
   if (!TRAIL.t0) TRAIL.t0 = t
   TRAIL.list.push([t - TRAIL.t0, String(text)])
+  if (TRAIL.list.length > 28) TRAIL.list.splice(8, 1)
   try { console.log("[가계부] " + ((t - TRAIL.t0) / 1000).toFixed(1) + "초 " + text) } catch (e) {}
 }
-const trailText = () => TRAIL.list.map((x) => (x[0] / 1000).toFixed(1) + "초  " + x[1]).concat(((Date.now() - TRAIL.t0) / 1000).toFixed(1) + "초  지금 (기다리는 중)").join("\n")
-// 화면이 제때 뜨지 않으면(5초, 20초) 어디까지 왔는지 알림창으로 보여 줍니다. 화면이 대답하기 시작했으면 화면이 직접 알려 주므로 띄우지 않습니다.
+const trailText = () => TRAIL.list.map((x) => (x[0] / 1000).toFixed(1) + "초  " + x[1]).concat(((Date.now() - TRAIL.t0) / 1000).toFixed(1) + "초  지금").join("\n")
+// 어디까지 왔는지 알림창으로 보여 줍니다 (캡처해서 보내면 원인을 알 수 있게). 한 번에 하나만 띄웁니다.
+async function explain(title) {
+  if (TRAIL.alerting) return
+  TRAIL.alerting = true
+  try {
+    const a = new Alert()
+    a.title = title
+    a.message = "이 창을 캡처해서 보내 주세요.\n\n" + trailText() + "\n\n버전 " + VERSION
+    a.addAction("확인")
+    await a.present()
+  } catch (e) {}
+  TRAIL.alerting = false
+}
+// 화면이 제때 준비되지 않으면(5초, 20초) 알려 줍니다. 화면이 대답하기 시작했으면 그 뒤는 runApp 이 살핍니다.
 function watch() {
   for (const ms of [5000, 20000]) {
-    try {
-      Timer.schedule(ms, false, async () => {
-        if (TRAIL.done || TRAIL.alive) return
-        try {
-          const a = new Alert()
-          a.title = "가계부가 열리지 않고 있어요"
-          a.message = "이 창을 캡처해서 보내 주세요.\n\n" + trailText() + "\n\n버전 " + VERSION
-          a.addAction("확인")
-          await a.present()
-        } catch (e) {}
-      })
-    } catch (e) {}
+    try { Timer.schedule(ms, false, () => { if (!TRAIL.done && !TRAIL.alive) explain("가계부가 열리지 않고 있어요") }) } catch (e) {}
   }
 }
 const Store = {
@@ -1071,34 +1076,89 @@ async function handleUI(data, msg) {
     default: return ""
   }
 }
-// 화면을 먼저 띄운 다음(불러오는 중) 내역을 읽어 채웁니다. 읽는 데 오래 걸려도 빈 화면만 보이지 않게 하려는 것입니다.
-// 어느 단계든 끝없이 기다리지 않습니다: 화면 준비가 늦으면 먼저 띄워 놓고, 그래도 안 되면 한 번 다시 만듭니다.
+// 화면을 먼저 띄운 다음(불러오는 중) 내역을 읽어 채웁니다. 어느 단계든 끝없이 기다리지 않습니다.
+// 띄운 뒤에는 정말 화면에 보이는지 확인하고, 보이지 않으면 다시 띄웁니다.
 async function runApp(extra) {
   const t0 = Date.now()
-  const perf = { cloud: Store.cloud ? 1 : 0 }
+  const perf = { cloud: Store.cloud ? 1 : 0, html: 0 }
   const page = UI_HTML.replace('"__VER__"', () => JSON.stringify(VERSION))
   trail("화면을 만드는 중")
   const wv = new WebView()
   let ready = false
-  const make = () => Promise.resolve().then(() => wv.loadHTML(page)).then(() => { ready = true }, (e) => { trail("화면 만들기 오류: " + (e && e.message ? e.message : e)) })
+  const make = () => Promise.resolve().then(() => wv.loadHTML(page)).then(() => { ready = true; perf.html = Date.now() - t0 }, (e) => { trail("화면 만들기 오류: " + (e && e.message ? e.message : e)) })
   let making = make()
-  await Promise.race([making, pause(3000)])
+  // 스크립터블이 자기 화면을 여는 동안(누른 직후)에 우리 화면을 띄우면 뜨지 않고 까맣게 남는 일이 있어, 시작하고 1초가 지난 뒤에 띄웁니다
+  await Promise.all([Promise.race([making, pause(3000)]), pause(Math.max(1, 1000 - (Date.now() - TRAIL.t0)))])
   trail(ready ? "화면 준비됨" : "화면 준비가 늦어 먼저 띄움")
-  perf.html = Date.now() - t0
-  let open = true
-  const closed = Promise.resolve().then(() => wv.present(true)).then(() => { open = false }, () => { open = false })
-  // 보이지 않는 화면은 아이폰이 준비를 미루는 일이 있어, 띄운 뒤에 조금 더 기다립니다
+  let open = true, shows = 0, end
+  const closed = new Promise((res) => { end = res })
+  const show = () => {
+    const mine = ++shows, t = Date.now()
+    trail(mine === 1 ? "화면을 띄움" : "화면을 다시 띄움 · " + mine + "번째")
+    Promise.resolve().then(() => wv.present(true)).then(() => "", (e) => String(e && e.message ? e.message : e)).then(async (err) => {
+      if (err) trail("띄우기 오류: " + err)
+      if (mine !== shows || !open) return
+      // 띄우기가 끝났다는 것은 보통 사람이 닫았다는 뜻입니다. 하지만 한 번도 보이지 않은 채 곧바로 끝났다면 띄우지 못한 것입니다.
+      if (!TRAIL.visible && Date.now() - t < 1200) {
+        trail("띄우자마자 끝남")
+        if (mine < 3) { await pause(800); if (mine === shows && open) show(); return }
+        await explain("가계부 화면을 띄우지 못했어요")
+      }
+      open = false
+      end()
+    })
+  }
+  show()
+  // 보이지 않는 화면은 아이폰이 준비를 미루는 일이 있어, 띄운 뒤에 조금 더 기다리고 그래도 안 되면 한 번 다시 만듭니다
   if (!ready) await Promise.race([making, pause(6000), closed])
   if (!ready && open) { trail("화면을 다시 만드는 중"); making = make(); await Promise.race([making, closed]); if (ready) trail("다시 만들어 준비됨") }
   const tell = async (fn, arg, ms) => {
     try { return await Promise.race([Promise.resolve().then(() => wv.evaluateJavaScript("window." + fn + "&&window." + fn + "(" + arg + ")", false)), pause(ms)]) } catch (e) { return null }
   }
+  const probe = async () => { try { const p = JSON.parse(await tell("__probe", "", 2000)); return p && typeof p === "object" ? p : null } catch (e) { return null } }
+  const seen = (p) => (p ? p.vis + " · " + p.w + "×" + p.h + " · 그림 " + p.raf + "장" : "대답 없음")
   const bye = async () => {
     TRAIL.done = true
     await tell("__bye", "", 1500)
   }
   if (!ready) { await bye(); return }
-  let data
+  let data = null, booted
+  const boot = new Promise((res) => { booted = res })
+  // 띄운 화면이 정말 보이는지 확인합니다. 보이지 않으면 다시 띄우고, 끝내 안 되면 이유를 알려 줍니다.
+  const guard = async () => {
+    for (const ms of [1300, 1700, 2500]) {
+      await Promise.race([pause(ms), closed])
+      if (!open) return
+      const p = await probe()
+      if (!open) return
+      if (p && p.vis === "visible" && p.h > 0) { TRAIL.visible = true; trail("화면이 보임 · " + seen(p)); break }
+      trail("화면이 안 보임 · " + seen(p))
+      if (p && shows < 3) show()
+    }
+    if (!open) return
+    if (!TRAIL.visible) { await explain("가계부 화면을 띄우지 못했어요"); return }
+    // 눈으로도 잘 보이는지 한 번만 물어봅니다 (화면은 떴다고 나오는데 까맣게만 보이는 경우를 가려내려고)
+    if (!(await boot) || !open || !data || data.set.look === LOOK) return
+    await Promise.race([pause(Math.max(1, 6000 - (Date.now() - TRAIL.t0))), closed])
+    if (!open || TRAIL.alerting) return
+    TRAIL.alerting = true
+    let pick = 0
+    try {
+      const a = new Alert()
+      a.title = "가계부 화면이 잘 보이나요?"
+      a.message = "화면이 까맣게만 보이던 문제를 고친 뒤라 한 번만 여쭤봐요."
+      a.addAction("잘 보여요")
+      a.addAction("까맣게 보여요")
+      pick = await a.present()
+    } catch (e) {}
+    TRAIL.alerting = false
+    if (pick === 0) { await tell("__look", "", 2000); return }
+    trail("까맣게 보인다고 답함")
+    if (open && shows < 4) { show(); await Promise.race([pause(1500), closed]) }
+    trail("다시 띄운 뒤 · " + seen(await probe()))
+    await explain("화면이 까맣게 보이는 문제")
+  }
+  guard()
   try {
     const hello = await tell("__stage", JSON.stringify("내역 파일을 찾는 중"), 4000)
     if (hello === "timeout") trail("화면이 대답하지 않음")
@@ -1117,8 +1177,10 @@ async function runApp(extra) {
     perf.total = Date.now() - t0
     const sent = await tell("__boot", safeJSON(view), 20000)
     if (sent === "timeout") { trail("화면이 내역을 받지 못함"); TRAIL.alive = false } else { trail("화면에 채움"); TRAIL.alive = true }
+    booted(true)
   } catch (e) {
     Store.stage = null
+    booted(false)
     trail("오류: " + (e && e.message ? e.message : e))
     await tell("__fail", JSON.stringify(String(e && e.message ? e.message : e)), 3000)
     await closed
@@ -1133,6 +1195,8 @@ async function runApp(extra) {
       let msg = null
       try { msg = JSON.parse(raw) } catch (e) { continue }
       if (!msg) continue
+      // '잘 보여요' 라고 답한 것을 적어 둡니다 (화면은 다시 그리지 않습니다)
+      if (msg.type === "look") { try { data = await Store.load(); data.set.look = LOOK; Store.save(data) } catch (e) {} continue }
       let toast = ""
       try { data = await Store.load(); toast = (await handleUI(data, msg)) || "" } catch (e) { toast = "오류: " + (e && e.message ? e.message : e) }
       try { await wv.evaluateJavaScript("window.__setData(" + safeJSON(viewState(data, { toast })) + ")", false) } catch (e) {}
@@ -1160,7 +1224,7 @@ async function main() {
   const now = Date.now()
   const q = args.queryParameters || {}
   const text = inputText()
-  trail("시작 · 앱 " + (config.runsInApp ? "O" : "X") + " · 단축어 " + (config.runsWithSiri ? "O" : "X") + " · 위젯 " + (config.runsInWidget ? "O" : "X") + " · 입력 " + (text ? "있음" : "없음"))
+  trail("시작 · 앱 " + (config.runsInApp ? "O" : "X") + " · 단축어 " + (config.runsWithSiri ? "O" : "X") + " · 위젯 " + (config.runsInWidget ? "O" : "X") + " · 입력 " + (text ? text.length + "자" : "없음") + (q.act ? " · " + q.act : ""))
   if (config.runsInApp) watch()
   Store.init()
   trail("저장 위치: " + (Store.cloud ? "아이클라우드" : "아이폰"))
@@ -1195,10 +1259,13 @@ async function main() {
 
   if (text) {
     let data
-    try { data = await Store.load() } catch (e) { Store.stash(text, now); Script.setShortcutOutput("보관: 나중에 반영"); return }
+    try { data = await Store.load() } catch (e) { Store.stash(text, now); Script.setShortcutOutput("보관: 나중에 반영"); if (config.runsInApp) return runApp({}); return }
+    // 앱 안에서 열렸는데 이미 기록한 알림 글이 또 들어온 경우(지난 알림이 남아서 다시 넘어온 것)에는 또 적지 않고 화면만 엽니다
+    if (config.runsInApp && data.log.some((l) => l.raw === tidy(text).slice(0, 300) && now - l.ts < 12 * 60 * MIN)) { trail("이미 기록한 알림이 다시 들어옴"); return runApp({}) }
     const r = ingest(data, text, now)
     Store.save(data)
-    if (r.tx && config.runsInApp) { await within(scheduleReminders(data, now), 6000); return runApp({ sheet: r.tx.id }) }
+    // 앱 안에서 열렸으면 거래가 아니어도 화면을 띄웁니다 (아무것도 안 뜨고 끝나는 일이 없게)
+    if (config.runsInApp) { await within(scheduleReminders(data, now), 6000); return runApp(r.tx ? { sheet: r.tx.id } : { toast: r.msg }) }
     if (r.tx) await within(notifyTx(data, r.tx, now, 6), 6000)
     await within(scheduleReminders(data, now), 6000)
     Script.setShortcutOutput((r.tx ? "SHEET " : "") + r.msg)
@@ -2132,6 +2199,11 @@ const UI_HTML = [
   "}",
   "window.__stage = function(x){ var e = $(\"boot-s\"); if (e) e.textContent = x; return 1; };",
   "window.__fail = function(x){ clearInterval(bootTimer); var v = $(\"view\"); if (v) v.innerHTML = '<div class=\"boot\">' + eyes(\"glare\", 120) + '<b>가계부를 열지 못했어요</b><span>' + esc(x) + '</span><span>닫았다가 다시 열어주세요.</span></div>'; return 1; };",
+  "// 화면이 정말 보이는 중인지 앱이 물어봅니다: 보임 여부, 크기, 그려진 장면 수(처음 30초 동안만 셉니다)",
+  "var rafN = 0, rafEnd = Date.now() + 30000;",
+  "(function tick(){ rafN++; if (Date.now() < rafEnd && window.requestAnimationFrame) requestAnimationFrame(tick); })();",
+  "window.__probe = function(){ return JSON.stringify({ vis: document.visibilityState || \"?\", w: window.innerWidth || 0, h: window.innerHeight || 0, raf: rafN, boot: D ? 1 : 0 }); };",
+  "window.__look = function(){ send({ type: \"look\" }); return 1; };",
   "// 앱을 닫을 때: 기다리던 것을 끝내고, 움직이는 그림과 시계를 멈춥니다 (닫힌 화면이 뒤에서 계속 일하지 않게)",
   "window.__bye = function(){",
   "  clearInterval(bootTimer); clearInterval(sayTimer);",

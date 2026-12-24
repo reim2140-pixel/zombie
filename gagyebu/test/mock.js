@@ -52,13 +52,19 @@ function makeEnv(opts) {
     static async removeDelivered(ids) { env.removed.push(...ids) }
     static async removePending(ids) { env.removedPending.push(...ids); env.notifications = env.notifications.filter((n) => !ids.includes(n.identifier)) }
   }
-  class Alert { addAction() {} async present() { env.alerts.push({ title: this.title, message: this.message }); return 0 } }
+  class Alert { addAction() {} async present() { env.alerts.push({ title: this.title, message: this.message }); return opts.alertPick || 0 } }
   class Request { constructor(url) { this.url = url } async loadString() { if (opts.request) return opts.request(this.url); throw new Error("no network") } }
+  // 가짜 화면: 화면에 넘긴 내용(__boot 등)은 html 뒤에 붙여 두어 시험에서 찾아볼 수 있게 합니다. 화면의 답을 기다리는 호출은 끝나지 않습니다.
+  // 띄우면 잠깐 보였다가(presentMs) 사람이 닫은 것처럼 끝납니다.
   const WebViewClass = opts.WebView || class {
     async loadHTML(html) { this.html = html; env.webviews.push(this) }
-    // 화면에 넘긴 내용(__boot 등)은 html 뒤에 붙여 두어 시험에서 찾아볼 수 있게 합니다. 화면의 답을 기다리는 호출은 끝나지 않습니다.
-    evaluateJavaScript(js, wait) { if (wait) return new Promise(() => {}); this.html += "\n" + js; return Promise.resolve(1) }
-    async present() { env.presented++ }
+    evaluateJavaScript(js, wait) {
+      if (wait) return new Promise(() => {})
+      this.html += "\n" + js
+      if (/__probe/.test(js)) return Promise.resolve(JSON.stringify({ vis: "visible", w: 393, h: 800, raf: 9, boot: 1 }))
+      return Promise.resolve(1)
+    }
+    present() { env.presented++; return new Promise((res) => setTimeout(res, opts.presentMs || 60)) }
   }
   const globals = {
     module: { filename: path.join(dir, "가계부.js"), exports: {} },
@@ -66,8 +72,8 @@ function makeEnv(opts) {
     config: Object.assign({ runsInApp: false, runsInWidget: false, runsWithSiri: false, widgetFamily: null }, opts.config || {}),
     Script: { name: () => "가계부", complete: () => { env.completed = true }, setShortcutOutput: (v) => { env.output = v }, setWidget: (w) => { env.widget = w } },
     FileManager: { local: () => fm, iCloud: () => fm },
-    // 시험에서는 시계를 빠르게 돌릴 수 있습니다 (fast: 200배)
-    Timer: { schedule: (ms, repeats, cb) => { const t = setTimeout(cb, opts.stuck || opts.fast ? Math.max(1, ms / 200) : ms); if (!(opts.stuck || opts.fast) && t.unref) t.unref(); return t } },
+    // 시험에서는 시계를 200배 빠르게 돌립니다. 진짜 브라우저로 보는 시험(realTimers)만 제 속도로 돕니다.
+    Timer: { schedule: (ms, repeats, cb) => { const t = setTimeout(cb, opts.realTimers ? ms : Math.max(1, ms / 200)); if (opts.realTimers && t.unref) t.unref(); return t } },
     Notification, Alert, Request, Color, Font, Size, ListWidget,
     SFSymbol: { named: (name) => ({ name, applyFont() {}, image: { sf: name } }) },
     Data: { fromBase64String: (s) => ({ b64: s }) },

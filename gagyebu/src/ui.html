@@ -889,6 +889,11 @@ function bootScreen(){
 }
 window.__stage = function(x){ var e = $("boot-s"); if (e) e.textContent = x; return 1; };
 window.__fail = function(x){ clearInterval(bootTimer); var v = $("view"); if (v) v.innerHTML = '<div class="boot">' + eyes("glare", 120) + '<b>가계부를 열지 못했어요</b><span>' + esc(x) + '</span><span>닫았다가 다시 열어주세요.</span></div>'; return 1; };
+// 화면이 정말 보이는 중인지 앱이 물어봅니다: 보임 여부, 크기, 그려진 장면 수(처음 30초 동안만 셉니다)
+var rafN = 0, rafEnd = Date.now() + 30000;
+(function tick(){ rafN++; if (Date.now() < rafEnd && window.requestAnimationFrame) requestAnimationFrame(tick); })();
+window.__probe = function(){ return JSON.stringify({ vis: document.visibilityState || "?", w: window.innerWidth || 0, h: window.innerHeight || 0, raf: rafN, boot: D ? 1 : 0 }); };
+window.__look = function(){ send({ type: "look" }); return 1; };
 // 앱을 닫을 때: 기다리던 것을 끝내고, 움직이는 그림과 시계를 멈춥니다 (닫힌 화면이 뒤에서 계속 일하지 않게)
 window.__bye = function(){
   clearInterval(bootTimer); clearInterval(sayTimer);
