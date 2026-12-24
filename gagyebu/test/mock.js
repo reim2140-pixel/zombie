@@ -29,7 +29,7 @@ class ListWidget extends WStack { constructor() { super(); this.dir = "v"; this.
 function makeEnv(opts) {
   const dir = opts.dir
   fs.mkdirSync(dir, { recursive: true })
-  const env = { notifications: [], removed: [], removedPending: [], output: undefined, widget: null, opened: [], pasteboard: "", webviews: [], completed: false, downloads: 0 }
+  const env = { notifications: [], removed: [], removedPending: [], output: undefined, widget: null, opened: [], pasteboard: "", webviews: [], completed: false, downloads: 0, alerts: [], presented: 0 }
   const fm = {
     fileExists: (p) => fs.existsSync(p),
     readString: (p) => fs.readFileSync(p, "utf8"),
@@ -40,7 +40,7 @@ function makeEnv(opts) {
     joinPath: (a, b) => path.join(a, b),
     documentsDirectory: () => dir,
     modificationDate: (p) => fs.statSync(p).mtime,
-    downloadFileFromiCloud: async () => { env.downloads++ },
+    downloadFileFromiCloud: () => { env.downloads++; return opts.stuck ? new Promise(() => {}) : Promise.resolve() },
     listContents: (p) => fs.readdirSync(p),
   }
   if (opts.downloaded !== undefined) fm.isFileDownloaded = () => opts.downloaded
@@ -52,13 +52,13 @@ function makeEnv(opts) {
     static async removeDelivered(ids) { env.removed.push(...ids) }
     static async removePending(ids) { env.removedPending.push(...ids); env.notifications = env.notifications.filter((n) => !ids.includes(n.identifier)) }
   }
-  class Alert { addAction() {} async present() { return 0 } }
+  class Alert { addAction() {} async present() { env.alerts.push({ title: this.title, message: this.message }); return 0 } }
   class Request { constructor(url) { this.url = url } async loadString() { if (opts.request) return opts.request(this.url); throw new Error("no network") } }
   const WebViewClass = opts.WebView || class {
     async loadHTML(html) { this.html = html; env.webviews.push(this) }
     // 화면에 넘긴 내용(__boot 등)은 html 뒤에 붙여 두어 시험에서 찾아볼 수 있게 합니다. 화면의 답을 기다리는 호출은 끝나지 않습니다.
     evaluateJavaScript(js, wait) { if (wait) return new Promise(() => {}); this.html += "\n" + js; return Promise.resolve(1) }
-    async present() {}
+    async present() { env.presented++ }
   }
   const globals = {
     module: { filename: path.join(dir, "가계부.js"), exports: {} },
@@ -66,6 +66,8 @@ function makeEnv(opts) {
     config: Object.assign({ runsInApp: false, runsInWidget: false, runsWithSiri: false, widgetFamily: null }, opts.config || {}),
     Script: { name: () => "가계부", complete: () => { env.completed = true }, setShortcutOutput: (v) => { env.output = v }, setWidget: (w) => { env.widget = w } },
     FileManager: { local: () => fm, iCloud: () => fm },
+    // 시험에서는 시계를 빠르게 돌릴 수 있습니다 (fast: 200배)
+    Timer: { schedule: (ms, repeats, cb) => { const t = setTimeout(cb, opts.stuck || opts.fast ? Math.max(1, ms / 200) : ms); if (!(opts.stuck || opts.fast) && t.unref) t.unref(); return t } },
     Notification, Alert, Request, Color, Font, Size, ListWidget,
     SFSymbol: { named: (name) => ({ name, applyFont() {}, image: { sf: name } }) },
     Data: { fromBase64String: (s) => ({ b64: s }) },
@@ -74,7 +76,7 @@ function makeEnv(opts) {
     Safari: { open: (u) => env.opened.push(u) },
     Pasteboard: { copy: (s) => { env.pasteboard = s } },
     URLScheme: { forRunningScript: () => "scriptable:///run/%EA%B0%80%EA%B3%84%EB%B6%80" },
-    console,
+    console: opts.console || { log() {}, warn() {}, error() {} },
   }
   return { env, globals }
 }

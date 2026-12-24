@@ -106,7 +106,7 @@ h1,h2{margin:0}
 .more{display:block;width:100%;height:44px;font-size:13px;font-weight:800;color:var(--accent);text-align:left;padding:0 4px}
 #dock:empty{display:none}
 .boot{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:0 34px 80px;text-align:center;color:var(--sub);font-size:14px;line-height:1.55}
-.boot b{color:var(--ink);font-size:18px;font-weight:800;margin-top:14px}.boot #boot-h{font-size:12.5px;min-height:40px}
+.boot b{color:var(--ink);font-size:18px;font-weight:800;margin-top:14px}.boot #boot-h{font-size:12.5px;min-height:40px}.boot .ver{font-size:11.5px;opacity:.6}
 .empty{display:flex;flex-direction:column;align-items:center;gap:14px;padding:30px 10px 10px;color:var(--sub);font-size:14px;text-align:center;line-height:1.55}
 .tiles{display:flex;gap:12px;margin:12px 20px 0;padding:18px;border-radius:26px;background:var(--panel)}
 .tiles div{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
@@ -856,8 +856,8 @@ if (window.visualViewport) {
 }
 if (window.matchMedia) { var mq = matchMedia("(prefers-color-scheme: dark)"), onMq = function(){ if (!D) { theme(); return; } grabEdit(); grabPay(); render(); }; if (mq.addEventListener) mq.addEventListener("change", onMq); else if (mq.addListener) mq.addListener(onMq); }
 // 매눈 한마디는 몇 초마다 바뀝니다
-setInterval(function(){
-  if (S.tab !== "home" || S.sheet || !$("say")) return;
+var sayTimer = setInterval(function(){
+  if (!D || S.tab !== "home" || S.sheet || !$("say")) return;
   S.say++; var x = sayNow();
   $("say").innerHTML = eyes(x.mood, 36) + "<span>" + x.html + "</span>";
   if ($("eyes")) $("eyes").innerHTML = eyes(x.mood, 78, "blink");
@@ -865,7 +865,7 @@ setInterval(function(){
 
 // ---------- 시작 ----------
 // 앱은 화면부터 띄우고(불러오는 중) 내역을 다 읽으면 __boot 로 넘겨줍니다. 읽기가 느려도 빈 화면만 보이지 않게 하려는 것입니다.
-var PERF = null, bootAt = Date.now(), bootTimer = 0;
+var PERF = null, bootAt = Date.now(), bootTimer = 0, VER = "__VER__";
 function start(){
   if (D.perf) PERF = D.perf;
   if (D.tab) S.tab = D.tab;
@@ -884,11 +884,19 @@ function bootTick(){
 }
 function bootScreen(){
   theme();
-  $("view").innerHTML = '<div class="boot">' + eyes("watch", 120, "blink") + '<b>가계부를 여는 중</b><span id="boot-s">화면을 준비하는 중</span><span id="boot-t"></span><span id="boot-h"></span></div>';
+  $("view").innerHTML = '<div class="boot">' + eyes("watch", 120, "blink") + '<b>가계부를 여는 중</b><span id="boot-s">화면을 준비하는 중</span><span id="boot-t"></span><span id="boot-h"></span>' + (VER.charAt(0) === "_" ? "" : '<span class="ver">버전 ' + esc(VER) + '</span>') + '</div>';
   bootTimer = setInterval(bootTick, 1000);
 }
 window.__stage = function(x){ var e = $("boot-s"); if (e) e.textContent = x; return 1; };
 window.__fail = function(x){ clearInterval(bootTimer); var v = $("view"); if (v) v.innerHTML = '<div class="boot">' + eyes("glare", 120) + '<b>가계부를 열지 못했어요</b><span>' + esc(x) + '</span><span>닫았다가 다시 열어주세요.</span></div>'; return 1; };
+// 앱을 닫을 때: 기다리던 것을 끝내고, 움직이는 그림과 시계를 멈춥니다 (닫힌 화면이 뒤에서 계속 일하지 않게)
+window.__bye = function(){
+  clearInterval(bootTimer); clearInterval(sayTimer);
+  try { $("app").innerHTML = ""; } catch (e) {}
+  if (window.__waiting) { window.__waiting = false; try { completion("null"); } catch (e) {} }
+  window.__q = [];
+  return 1;
+};
 window.__boot = function(d){ if (D) return 0; clearInterval(bootTimer); D = d; start(); return 1; };
 if (D) start(); else bootScreen();
 </script>

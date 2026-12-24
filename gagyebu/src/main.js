@@ -1,6 +1,6 @@
 // ===== 자동 가계부 (GAGYEBU_SCRIPT_MARK) =====
 // Scriptable 앱에서 돌아가는 스크립트입니다. 데이터는 아이폰 안(스크립트 폴더의 gagyebu-data)에만 저장됩니다.
-const VERSION = "2.0.0"
+const VERSION = "2.0.1"
 const UPDATE_URL = "https://raw.githubusercontent.com/reim2140-pixel/zombie/claude/sleepy-dirac-3yqk5q/gagyebu/gagyebu.js"
 const DATA_DIR = "gagyebu-data"
 const EXCLUDE = "제외"
@@ -507,8 +507,38 @@ function maenunLines(data, now, biz) {
 }
 
 // ---------- 저장소 ----------
+// 정해진 시간만 기다립니다 (스크립터블에는 setTimeout 이 없어 Timer 를 씁니다).
+const pause = (ms) => new Promise((res) => { try { Timer.schedule(ms, false, () => res("timeout")) } catch (e) { res("timeout") } })
+// 오래 걸릴 수 있는 일은 정해진 시간까지만 기다립니다. 실패해도 멈추지 않습니다.
+const within = (p, ms) => Promise.race([Promise.resolve(p).then((v) => v, () => null), pause(ms)])
+// 여는 과정 기록: 앱이 열리지 않을 때 어디서 멈췄는지 알 수 있게, 단계마다 걸린 시간을 적어 둡니다.
+const TRAIL = { t0: 0, list: [], alive: false, done: false }
+function trail(text) {
+  const t = Date.now()
+  if (!TRAIL.t0) TRAIL.t0 = t
+  TRAIL.list.push([t - TRAIL.t0, String(text)])
+  try { console.log("[가계부] " + ((t - TRAIL.t0) / 1000).toFixed(1) + "초 " + text) } catch (e) {}
+}
+const trailText = () => TRAIL.list.map((x) => (x[0] / 1000).toFixed(1) + "초  " + x[1]).concat(((Date.now() - TRAIL.t0) / 1000).toFixed(1) + "초  지금 (기다리는 중)").join("\n")
+// 화면이 제때 뜨지 않으면(5초, 20초) 어디까지 왔는지 알림창으로 보여 줍니다. 화면이 대답하기 시작했으면 화면이 직접 알려 주므로 띄우지 않습니다.
+function watch() {
+  for (const ms of [5000, 20000]) {
+    try {
+      Timer.schedule(ms, false, async () => {
+        if (TRAIL.done || TRAIL.alive) return
+        try {
+          const a = new Alert()
+          a.title = "가계부가 열리지 않고 있어요"
+          a.message = "이 창을 캡처해서 보내 주세요.\n\n" + trailText() + "\n\n버전 " + VERSION
+          a.addAction("확인")
+          await a.present()
+        } catch (e) {}
+      })
+    } catch (e) {}
+  }
+}
 const Store = {
-  fm: null, dir: "", path: "", bak: "", inbox: "", file: "", snapDir: "", cloud: false, waited: 0,
+  fm: null, dir: "", path: "", bak: "", inbox: "", file: "", snapDir: "", cloud: false, waited: 0, stage: null,
   init() {
     if (this.fm) return
     const file = (typeof module !== "undefined" && module.filename) || ""
@@ -524,14 +554,29 @@ const Store = {
     this.inbox = fm.joinPath(this.dir, "inbox.txt")
     this.snapDir = fm.joinPath(this.dir, "backup")
   },
+  // 지금 무엇을 하는 중인지 화면(불러오는 중)에 알려 줍니다.
+  async say(text) { try { if (this.stage) await this.stage(text) } catch (e) {} },
+  // iCloud 가 파일을 아이폰에서 내려 두고 '.이름.icloud' 자리표만 남겨 둔 상태인지
+  ghost(p) {
+    try { const d = p.replace(/\/[^\/]*$/, ""); return this.cloud && this.fm.fileExists(this.fm.joinPath(d, "." + p.slice(d.length + 1) + ".icloud")) } catch (e) { return false }
+  },
   // iCloud 에 있는 파일은 '내려받기'를 기다려야 할 때가 있는데, 연결이 느리면 여기서 오래 멈춥니다.
-  // 이미 아이폰에 내려와 있는 파일이면 기다리지 않고 바로 읽습니다.
+  // 이미 아이폰에 내려와 있으면 기다리지 않고, 기다리더라도 몇 초까지만 기다립니다.
   async readText(p) {
     const fm = this.fm
-    if (!fm.fileExists(p)) return null
+    let here = fm.fileExists(p)
+    if (!here && !this.ghost(p)) return null
     let wait = this.cloud
-    try { if (wait && typeof fm.isFileDownloaded === "function" && fm.isFileDownloaded(p)) wait = false } catch (e) {}
-    if (wait) { const t = Date.now(); try { await fm.downloadFileFromiCloud(p) } catch (e) {} this.waited += Date.now() - t }
+    try { if (here && wait && typeof fm.isFileDownloaded === "function" && fm.isFileDownloaded(p)) wait = false } catch (e) {}
+    if (wait) {
+      await this.say("아이클라우드에서 내역 파일을 받는 중")
+      const t = Date.now()
+      await Promise.race([Promise.resolve().then(() => fm.downloadFileFromiCloud(p)).then(() => 1, () => 0), pause(6000)])
+      this.waited += Date.now() - t
+      here = fm.fileExists(p)
+    }
+    if (!here) throw new Error("아이클라우드에서 내역 파일을 아직 받지 못했어요")
+    await this.say("내역 파일을 여는 중")
     return fm.readString(p)
   },
   async load() {
@@ -540,7 +585,7 @@ const Store = {
     let data = null
     let broken = false
     for (const p of [this.path, this.bak]) {
-      if (!fm.fileExists(p)) continue
+      if (!fm.fileExists(p) && !this.ghost(p)) continue
       try {
         const d = JSON.parse(await this.readText(p))
         if (d && Array.isArray(d.tx)) { data = migrate(d); break }
@@ -548,7 +593,7 @@ const Store = {
       } catch (e) { broken = true }
     }
     if (!data) {
-      if (broken) throw new Error("가계부 데이터를 읽지 못했어요")
+      if (broken) throw new Error(this.cloud ? "내역 파일을 읽지 못했어요. 아이클라우드에서 아직 내려받지 못했을 수 있어요." : "가계부 데이터를 읽지 못했어요")
       data = defaultData()
     }
     // 읽기 실패했을 때 따로 보관해 둔 알림을 다시 반영
@@ -1024,31 +1069,57 @@ async function handleUI(data, msg) {
   }
 }
 // 화면을 먼저 띄운 다음(불러오는 중) 내역을 읽어 채웁니다. 읽는 데 오래 걸려도 빈 화면만 보이지 않게 하려는 것입니다.
+// 어느 단계든 끝없이 기다리지 않습니다: 화면 준비가 늦으면 먼저 띄워 놓고, 그래도 안 되면 한 번 다시 만듭니다.
 async function runApp(extra) {
   const t0 = Date.now()
   const perf = { cloud: Store.cloud ? 1 : 0 }
+  const page = UI_HTML.replace('"__VER__"', () => JSON.stringify(VERSION))
+  trail("화면을 만드는 중")
   const wv = new WebView()
-  await wv.loadHTML(UI_HTML)
+  let ready = false
+  const make = () => Promise.resolve().then(() => wv.loadHTML(page)).then(() => { ready = true }, (e) => { trail("화면 만들기 오류: " + (e && e.message ? e.message : e)) })
+  let making = make()
+  await Promise.race([making, pause(3000)])
+  trail(ready ? "화면 준비됨" : "화면 준비가 늦어 먼저 띄움")
   perf.html = Date.now() - t0
   let open = true
-  const closed = Promise.resolve(wv.present(true)).then(() => { open = false }, () => { open = false })
-  const tell = async (fn, arg) => { try { await wv.evaluateJavaScript("window." + fn + "&&window." + fn + "(" + arg + ")", false) } catch (e) {} }
+  const closed = Promise.resolve().then(() => wv.present(true)).then(() => { open = false }, () => { open = false })
+  // 보이지 않는 화면은 아이폰이 준비를 미루는 일이 있어, 띄운 뒤에 조금 더 기다립니다
+  if (!ready) await Promise.race([making, pause(6000), closed])
+  if (!ready && open) { trail("화면을 다시 만드는 중"); making = make(); await Promise.race([making, closed]); if (ready) trail("다시 만들어 준비됨") }
+  const tell = async (fn, arg, ms) => {
+    try { return await Promise.race([Promise.resolve().then(() => wv.evaluateJavaScript("window." + fn + "&&window." + fn + "(" + arg + ")", false)), pause(ms)]) } catch (e) { return null }
+  }
+  const bye = async () => {
+    TRAIL.done = true
+    await tell("__bye", "", 1500)
+  }
+  if (!ready) { await bye(); return }
   let data
   try {
-    await tell("__stage", JSON.stringify("내역을 읽는 중"))
+    const hello = await tell("__stage", JSON.stringify("내역 파일을 찾는 중"), 4000)
+    if (hello === "timeout") trail("화면이 대답하지 않음")
+    else { TRAIL.alive = true; trail("화면이 대답함") }
+    Store.stage = (text) => { trail(text); return tell("__stage", JSON.stringify(text), 1500) }
     const t1 = Date.now()
     data = await Store.load()
+    Store.stage = null
+    trail("내역 읽음")
     perf.load = Date.now() - t1
     perf.wait = Store.waited
-    if (extra && extra.sheet) await clearAsk(extra.sheet)
+    if (extra && extra.sheet) await within(clearAsk(extra.sheet), 3000)
     const again = reread(data)
     if (again) { Store.save(data); extra = Object.assign({}, extra); if (!extra.toast) extra.toast = "놓친 알림 " + again + "건을 다시 읽어 적었어요" }
     const view = viewState(data, Object.assign({}, extra, { perf }))
     perf.total = Date.now() - t0
-    await tell("__boot", safeJSON(view))
+    const sent = await tell("__boot", safeJSON(view), 20000)
+    if (sent === "timeout") { trail("화면이 내역을 받지 못함"); TRAIL.alive = false } else { trail("화면에 채움"); TRAIL.alive = true }
   } catch (e) {
-    await tell("__fail", JSON.stringify(String(e && e.message ? e.message : e)))
+    Store.stage = null
+    trail("오류: " + (e && e.message ? e.message : e))
+    await tell("__fail", JSON.stringify(String(e && e.message ? e.message : e)), 3000)
     await closed
+    await bye()
     return
   }
   const pump = async () => {
@@ -1058,6 +1129,7 @@ async function runApp(extra) {
       if (!open) break
       let msg = null
       try { msg = JSON.parse(raw) } catch (e) { continue }
+      if (!msg) continue
       let toast = ""
       try { data = await Store.load(); toast = (await handleUI(data, msg)) || "" } catch (e) { toast = "오류: " + (e && e.message ? e.message : e) }
       try { await wv.evaluateJavaScript("window.__setData(" + safeJSON(viewState(data, { toast })) + ")", false) } catch (e) {}
@@ -1065,7 +1137,9 @@ async function runApp(extra) {
   }
   pump()
   await closed
-  try { await scheduleReminders(await Store.load(), Date.now()) } catch (e) {}
+  // 닫은 뒤 정리: 화면 쪽에서 기다리던 것을 끝내고 움직이는 그림을 멈춥니다. 뒷정리도 끝없이 기다리지 않습니다.
+  await bye()
+  await within(Store.load().then((d) => scheduleReminders(d, Date.now())), 6000)
 }
 
 // ---------- 실행 ----------
@@ -1080,10 +1154,13 @@ function inputText() {
   return parts.map((x) => x.trim()).filter((x) => x && !seen[x] && (seen[x] = 1)).join("\n").trim()
 }
 async function main() {
-  Store.init()
   const now = Date.now()
   const q = args.queryParameters || {}
   const text = inputText()
+  trail("시작 · 앱 " + (config.runsInApp ? "O" : "X") + " · 단축어 " + (config.runsWithSiri ? "O" : "X") + " · 위젯 " + (config.runsInWidget ? "O" : "X") + " · 입력 " + (text ? "있음" : "없음"))
+  if (config.runsInApp) watch()
+  Store.init()
+  trail("저장 위치: " + (Store.cloud ? "아이클라우드" : "아이폰"))
 
   if (config.runsInWidget) {
     let data
@@ -1118,9 +1195,9 @@ async function main() {
     try { data = await Store.load() } catch (e) { Store.stash(text, now); Script.setShortcutOutput("보관: 나중에 반영"); return }
     const r = ingest(data, text, now)
     Store.save(data)
-    if (r.tx && config.runsInApp) { await scheduleReminders(data, now); return runApp({ sheet: r.tx.id }) }
-    if (r.tx) await notifyTx(data, r.tx, now, 6)
-    await scheduleReminders(data, now)
+    if (r.tx && config.runsInApp) { await within(scheduleReminders(data, now), 6000); return runApp({ sheet: r.tx.id }) }
+    if (r.tx) await within(notifyTx(data, r.tx, now, 6), 6000)
+    await within(scheduleReminders(data, now), 6000)
     Script.setShortcutOutput((r.tx ? "SHEET " : "") + r.msg)
     return
   }
@@ -1143,7 +1220,8 @@ if (typeof __GAGYEBU_TEST__ !== "undefined") {
 } else {
   try { await main() } catch (e) {
     try { Script.setShortcutOutput("오류: " + (e && e.message ? e.message : e)) } catch (e2) {}
-    if (config.runsInApp) { const a = new Alert(); a.title = "가계부 오류"; a.message = String(e && e.message ? e.message : e); a.addAction("확인"); await a.present() }
+    if (config.runsInApp) { TRAIL.done = true; const a = new Alert(); a.title = "가계부 오류"; a.message = String(e && e.message ? e.message : e) + "\n\n" + trailText() + "\n\n버전 " + VERSION; a.addAction("확인"); await a.present() }
   }
+  TRAIL.done = true
   Script.complete()
 }

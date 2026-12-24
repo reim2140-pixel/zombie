@@ -222,7 +222,7 @@ async function main() {
   await api.handleUI(u, { type: "setopt", theme: "dark" })
   eq("theme", u.set.theme, "dark")
   const vs = api.viewState(u, { sheet: u.tx[0].id })
-  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.0.0", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
+  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.0.1", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
   // 백업: 복사 → 되돌리기
   await api.handleUI(u, { type: "copybackup" })
   const backup = env0.pasteboard
@@ -294,7 +294,36 @@ async function main() {
   // 화면은 내역보다 먼저 뜹니다: 처음 넘기는 HTML 에는 내역이 없고(불러오는 중), 읽은 뒤 __boot 로 채웁니다
   env = await run({ dir, config: { runsInApp: true } })
   const htmlOnly = env.webviews[0].html.split("\n</html>")[0]
-  eq("screen first, data after", [/var D = \/\*__DATA__\*\/null;/.test(htmlOnly), /window\.__stage&&window\.__stage\("내역을 읽는 중"\)/.test(env.webviews[0].html), /window\.__boot&&window\.__boot\(\{"now":/.test(env.webviews[0].html), /"perf":\{"cloud":0,"html":\d+,"load":\d+,"wait":0,"total":\d+\}/.test(env.webviews[0].html)], [true, true, true, true])
+  eq("screen first, data after", [/var D = \/\*__DATA__\*\/null;/.test(htmlOnly), /window\.__stage&&window\.__stage\("내역 파일을 찾는 중"\)/.test(env.webviews[0].html), /window\.__boot&&window\.__boot\(\{"now":/.test(env.webviews[0].html), /"perf":\{"cloud":0,"html":\d+,"load":\d+,"wait":0,"total":\d+\}/.test(env.webviews[0].html)], [true, true, true, true])
+  // 여는 화면에 버전이 들어가고, 닫으면 화면 쪽 뒷정리(__bye)를 합니다. 제때 열리면 '안 열려요' 알림창은 뜨지 않습니다
+  eq("boot page carries version, clean shutdown, no alert", [/var PERF = null, bootAt = Date\.now\(\), bootTimer = 0, VER = "2\.0\.1";/.test(htmlOnly), /window\.__bye&&window\.__bye\(\)/.test(env.webviews[0].html), env.alerts.length, env.completed], [true, true, 0, true])
+  // 화면 준비가 끝나지 않는 경우: 기다리다 먼저 띄우고, 한 번 다시 만들어서 엽니다. 그 사이 어디서 멈췄는지 알림창으로 알려 줍니다
+  const seen = { tries: 0, shown: 0, html: "" }
+  class SlowView {
+    loadHTML(html) { seen.tries++; if (seen.tries === 1) return new Promise(() => {}); seen.html = html; return Promise.resolve() }
+    evaluateJavaScript(js, wait) { if (wait) return new Promise(() => {}); seen.html += "\n" + js; return Promise.resolve(1) }
+    present() { seen.shown++; return new Promise((res) => setTimeout(res, 400)) }
+  }
+  const env2 = await run({ dir, fast: true, config: { runsInApp: true }, WebView: SlowView })
+  eq("slow screen: shown first, made again, then filled", [seen.tries, seen.shown, /__boot\(\{"now":/.test(seen.html), /__bye\(\)/.test(seen.html), env2.completed], [2, 1, true, true, true])
+  eq("slow screen: alert says where it is stuck", [env2.alerts.length >= 1, /열리지 않고 있어요/.test(env2.alerts[0] ? env2.alerts[0].title : ""), /0\.0초  시작 · 앱 O · 단축어 X · 위젯 X · 입력 없음/.test(env2.alerts[0] ? env2.alerts[0].message : ""), /화면 준비가 늦어 먼저 띄움/.test(env2.alerts[0] ? env2.alerts[0].message : ""), /버전 2\.0\.1/.test(env2.alerts[0] ? env2.alerts[0].message : "")], [true, true, true, true, true])
+  // 화면이 끝내 준비되지 않고 사람이 닫은 경우: 멈춰 있지 않고 끝납니다
+  class DeadView {
+    loadHTML() { return new Promise(() => {}) }
+    evaluateJavaScript() { return new Promise(() => {}) }
+    present() { return new Promise((res) => setTimeout(res, 300)) }
+  }
+  env = await run({ dir, fast: true, config: { runsInApp: true }, WebView: DeadView })
+  eq("dead screen: ends when closed, alert shown", [env.completed, env.alerts.length >= 1, /화면을 다시 만드는 중/.test(env.alerts[env.alerts.length - 1].message)], [true, true, true])
+  // 화면은 떴지만 대답이 없는 경우(멈춘 화면): 기다리다 지나가고, 닫으면 끝납니다
+  class MuteView {
+    async loadHTML(html) { this.html = html }
+    evaluateJavaScript() { return new Promise(() => {}) }
+    present() { return new Promise((res) => setTimeout(res, 400)) }
+  }
+  env = await run({ dir, fast: true, config: { runsInApp: true }, WebView: MuteView })
+  eq("mute screen: ends when closed, alert names the step", [env.completed, env.alerts.length >= 1, /화면이 대답하지 않음/.test(env.alerts[env.alerts.length - 1].message)], [true, true, true])
+
   // 아이클라우드에 둔 경우: 이미 내려받아 둔 파일이면 '내려받기'를 기다리지 않고, 아니면 기다립니다
   const cdir = path.join(tmp(), "Mobile Documents", "iCloud~dk~simonbs~Scriptable", "Documents")
   await run({ dir: cdir, args: { plainTexts: ["출금 3,000원\n입출금통장(1234) → 김밥천국"] } })
@@ -306,6 +335,18 @@ async function main() {
   eq("icloud: older app without the check still waits", env.downloads > 0, true)
   env = await run({ dir })
   eq("local: never asks icloud", env.downloads, 0)
+  // 아이클라우드가 끝내 답하지 않아도 멈춰 있지 않습니다: 몇 초만 기다리고, 아이폰에 있는 파일이면 그대로 엽니다
+  env = await run({ dir: cdir, downloaded: false, stuck: true, config: { runsInApp: true } })
+  eq("icloud stuck: opens anyway with the file on the phone", [/__stage\("아이클라우드에서 내역 파일을 받는 중"\)/.test(env.webviews[0].html), /window\.__boot&&window\.__boot\(\{"now":/.test(env.webviews[0].html), /김밥천국/.test(env.webviews[0].html)], [true, true, true])
+  // 파일이 아이폰에서 내려가 자리표(.data.json.icloud)만 남았고 끝내 못 받으면: 빈 가계부로 덮어쓰지 않고 못 읽었다고 알려 줍니다
+  const gdir = path.join(tmp(), "Mobile Documents", "iCloud~dk~simonbs~Scriptable", "Documents")
+  await run({ dir: gdir, args: { plainTexts: ["출금 3,000원\n입출금통장(1234) → 김밥천국"] } })
+  const gd = path.join(gdir, "gagyebu-data")
+  for (const f of fs.readdirSync(gd)) if (/\.json$/.test(f)) fs.renameSync(path.join(gd, f), path.join(gd, "." + f + ".icloud"))
+  env = await run({ dir: gdir, downloaded: false, stuck: true, config: { runsInApp: true } })
+  eq("icloud placeholder: says it could not read, never starts empty", [/__fail\("내역 파일을 읽지 못했어요/.test(env.webviews[0].html), /__boot\(\{/.test(env.webviews[0].html), fs.existsSync(path.join(gd, "data.json"))], [true, false, false])
+  env = await run({ dir: gdir, downloaded: false, stuck: true, args: { plainTexts: ["출금 4,000원\n입출금통장(1234) → 분식집"] } })
+  eq("icloud placeholder: alert kept for later instead of lost", [env.output, fs.existsSync(path.join(gd, "data.json")), /분식집/.test(fs.readFileSync(path.join(gd, "inbox.txt"), "utf8"))], ["보관: 나중에 반영", false, true])
 
   // 업데이트: 새 코드를 내려받아 자기 파일을 바꿉니다
   const self = path.join(dir, "가계부.js")

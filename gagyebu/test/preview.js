@@ -309,6 +309,8 @@ async function main() {
     await shot("11-help")
     ok("no page errors", errors.length === 0, errors)
     dismiss(); await done
+    // 닫으면 화면 쪽도 일을 멈춥니다: 움직이던 화면을 비우고, 기다리던 것을 끝냅니다
+    ok("closing stops the page", await page.evaluate(() => document.getElementById("app").innerHTML === "" && window.__waiting === false))
 
     // ===== 2. 결제 알림이 온 순간: 앱이 열리고 아래에서 시트가 올라옵니다 =====
     errors.length = 0
