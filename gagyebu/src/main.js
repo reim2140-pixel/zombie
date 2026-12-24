@@ -782,7 +782,7 @@ function viewState(data, extra) {
   for (const t of recent.concat(uncategorized(data).slice(0, 30))) if (!tips[t.id]) tips[t.id] = insight(data, t, now)
   const s = {
     now, version: VERSION, exclude: EXCLUDE, unknown: UNKNOWN, buy: BUY, colors: COLORS, icons: Object.keys(SF),
-    cats: data.cats, bcats: data.bcats, rules: data.rules, brules: data.brules, accts: data.accts, budget: data.budget, money: bizMoney(data),
+    cats: data.cats, bcats: data.bcats, rules: data.rules, brules: data.brules, accts: data.accts.map((x) => Object.assign({}, x, { n: data.tx.filter((t) => t.acct === x.k).length })), budget: data.budget, money: bizMoney(data),
     set: data.set, log: data.log, fixed: recurring(data, now), fixedOn: data.fixed.on, tips,
     lines: { p: maenunLines(data, now, false), b: maenunLines(data, now, true) },
     snaps: Store.snaps(), backupAt: data.backupAt || 0, backupWhere: data.backupWhere || "",

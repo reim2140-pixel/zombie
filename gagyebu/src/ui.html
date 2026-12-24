@@ -561,9 +561,9 @@ function setView(){
   h += '<section class="box" id="budget"><h2>예산</h2><div class="line"><b>한 달 총 예산</b>' + money("b-total", b.total, "한 달 총 예산") + '</div>' +
     cats.map(function(c, i){ return '<div class="line">' + chip(c, "sm") + '<b>' + esc(c.n) + '</b>' + money("b-c" + i, b.cats[c.n], c.n + " 예산", ' data-cat="' + esc(c.n) + '"') + '</div>'; }).join("") +
     (S.budAll ? "" : '<button class="link" data-act="budall">+ 카테고리 예산 추가</button>') + '<div class="btns"><button class="b p" data-act="savebudget">예산 저장</button></div></section>';
-  h += '<section class="box"><h2>계좌</h2>' + (D.accts.length ? D.accts.map(function(a){ return '<div class="line"><b>' + esc(a.name) + '</b>' + seg("acct", [["p","개인"],["b","사업"]], a.biz ? "b" : "p", ' data-k="' + esc(a.k) + '"') + '</div>'; }).join("") : '<div class="note">결제 알림이 오면 계좌가 여기에 자동으로 생겨요.</div>') +
+  h += '<section class="box"><h2>계좌</h2>' + (D.accts.length ? D.accts.map(function(a){ return '<div class="line"><b>' + esc(a.name) + '</b>' + seg("acct", [["p","개인"],["b","사업"]], a.biz ? "b" : "p", ' data-k="' + esc(a.k) + '"') + (a.n ? "" : '<button class="x" aria-label="' + esc(a.name) + ' 지우기" data-act="delacct" data-k="' + esc(a.k) + '">' + svg(XP, "currentColor", 18, 2) + '</button>') + '</div>'; }).join("") : '<div class="note">결제 알림이 오면 계좌가 여기에 자동으로 생겨요.</div>') +
     '<div class="line"><input class="fld num" id="a-k" inputmode="numeric" maxlength="4" placeholder="끝 4자리" aria-label="계좌번호 끝 4자리" style="width:118px;flex:none;text-align:left"><button class="b" data-act="addacct" data-v="b">사업 계좌로 등록</button></div>' +
-    '<div class="note">사업으로 바꾼 계좌의 돈은 개인 지출과 예산에 섞이지 않아요. 알림이 오기 전에 미리 등록하려면 계좌번호 끝 4자리를 적어주세요.</div></section>';
+    '<div class="note">사업으로 바꾼 계좌의 돈은 개인 지출과 예산에 섞이지 않아요. 알림이 오기 전에 미리 등록하려면 계좌번호 끝 4자리를 적어주세요. 잘못 등록해서 내역이 없는 계좌는 ✕로 지울 수 있어요.</div></section>';
   var sd = new Date(m.since);
   h += '<section class="box"><h2>사업 자금</h2><div class="line"><b>시작 금액</b>' + money("z-start", m.start, "시작 금액") + '</div>' +
     (m.set ? '<div class="line"><b>시작한 날</b><span>' + sd.getFullYear() + "년 " + (sd.getMonth() + 1) + "월 " + sd.getDate() + '일</span></div><div class="line"><b>지금 자금</b><span class="ra" style="color:var(--ink)">' + W(m.now) + '</span></div>' : "") +
@@ -775,6 +775,7 @@ var ACT = {
   savebudget: function(){ var cats = {}, k; for (k in D.budget.cats) cats[k] = D.budget.cats[k]; document.querySelectorAll("[data-cat]").forEach(function(i){ cats[i.dataset.cat] = num(i.value); }); S.budAll = false; send({ type: "budget", total: num($("b-total").value), cats: cats }); },
   acct: function(d){ send({ type: "setacct", k: d.k, biz: d.v === "b" }); },
   addacct: function(d){ send({ type: "addacct", k: $("a-k").value, biz: d.v === "b" }); },
+  delacct: function(d){ send({ type: "delacct", k: d.k }); },
   start: function(){ openSheet({ type: "start" }); },
   sync: function(){ openSheet({ type: "sync" }); },
   savestart: function(){ send({ type: "bizstart", start: num($("z-start").value) }); },

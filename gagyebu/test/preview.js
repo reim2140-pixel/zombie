@@ -244,6 +244,13 @@ async function main() {
     ok("budget saved", data().budget.total === 600000 && data().budget.cats["식비"] === 300000, data().budget)
     await page.click('[data-act="acct"][data-k="5678"][data-v="b"]')
     ok("accounts listed with personal/business switch", (await page.locator('[data-act="acct"].on').count()) >= 3)
+    // 끝자리를 잘못 등록한 빈 계좌는 지울 수 있고, 내역이 있는 계좌에는 지우기 버튼이 없습니다
+    await page.fill("#a-k", "9999"); await page.click('[data-act="addacct"]')
+    await page.waitForSelector('[data-act="delacct"][data-k="9999"]')
+    ok("only empty accounts can be removed", (await page.locator('[data-act="delacct"]').count()) === 1 && data().accts.some((x) => x.k === "9999" && x.biz))
+    await page.click('[data-act="delacct"][data-k="9999"]')
+    await page.waitForFunction(() => !document.querySelector('[data-act="delacct"]'))
+    ok("wrong account removed", !data().accts.some((x) => x.k === "9999") && data().accts.length >= 3, data().accts)
     // 실제 잔액과 맞추기
     money = api.bizMoney(data())
     await page.click('[data-act="sync"]'); await sheetOpen()

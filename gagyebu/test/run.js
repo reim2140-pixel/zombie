@@ -131,6 +131,18 @@ async function main() {
   eq("cancelled not counted", [!!r.tx.cx, api.bizMoney(m).now], [true, 31250000])
   eq("viewState money", api.viewState(m).money.now, 31250000)
 
+  // ----- 사업 계좌 끝자리를 잘못 등록했다가 바로잡기 (숫자는 가짜) -----
+  const w = api.defaultData()
+  await api.handleUI(w, { type: "addacct", k: "8765", biz: true })                 // 잘못 적은 번호
+  await api.handleUI(w, { type: "bizstart", start: "30,000,000", ts: tb })
+  api.ingest(w, "출금 10,000원\n개인사업자통장(5678) → 김하늘", tb + 60000)        // 진짜 사업 계좌는 5678
+  eq("wrong digits: money leaves a personal account", [w.accts.find((x) => x.k === "5678").biz, api.bizMoney(w).now], [false, 30000000])
+  eq("fix: real account to biz", await api.handleUI(w, { type: "setacct", k: "5678", biz: true }), "카카오뱅크 5678 → 사업 계좌")
+  eq("fix: earlier payment now counts", api.bizMoney(w).now, 29990000)
+  eq("fix: account with history stays", await api.handleUI(w, { type: "delacct", k: "5678" }), "내역이 있는 계좌는 지울 수 없어요")
+  eq("fix: wrong one removed", [await api.handleUI(w, { type: "delacct", k: "8765" }), w.accts.map((x) => x.k)], ["지웠어요", ["5678"]])
+  eq("viewState tells which accounts are empty", api.viewState(m).accts.every((x) => x.n > 0 || x.k === "직접"), true)
+
   // ----- 예산 / 매눈 한마디 -----
   const g = api.defaultData()
   for (let i = 0; i < 9; i++) api.ingest(g, "체크카드 결제 " + (15000 + i) + "원\n체크카드(1234) | 배달의민족", t0 - (i + 1) * DAY)
