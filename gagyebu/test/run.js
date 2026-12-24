@@ -1,8 +1,9 @@
 // 사용: node build.js && node test/run.js
+// (계좌 번호는 시험용 가짜 숫자입니다: 1234 = 개인, 5678 = 사업)
 const fs = require("fs")
 const os = require("os")
 const path = require("path")
-const { load, run } = require("./mock")
+const { load, run, CODE_PATH } = require("./mock")
 
 let pass = 0, fail = 0
 const eq = (name, got, want) => {
@@ -11,10 +12,13 @@ const eq = (name, got, want) => {
   else { fail++; console.log("FAIL", name, "\n   got :", JSON.stringify(got), "\n   want:", JSON.stringify(want)) }
 }
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "gagyebu-"))
+const DAY = 86400000
 
 async function main() {
-  const { api } = await load({ dir: tmp() })
+  const { api, env: env0 } = await load({ dir: tmp() })
+  api.Store.init()
   const P = (s) => { const r = api.parseNotice(s); return r.ok ? [r.kind, r.amt, r.merchant, r.src] : ["x", r.why] }
+  const A = (s) => api.parseNotice(s).acct
 
   // ----- 알림 글자 읽기 -----
   eq("kb card", P("출금 8,500원 · 잔액 31,500원\n체크카드(1234) | 스타벅스강남점"), ["pay", 8500, "스타벅스강남점", "카카오뱅크"])
@@ -29,19 +33,25 @@ async function main() {
   eq("kpay", P("결제 완료\n배달의민족에서 18,500원 결제했어요"), ["pay", 18500, "배달의민족", "기타"])
   eq("kpay2", P("카카오페이\n쿠팡에서 32,900원을 결제했어요."), ["pay", 32900, "쿠팡", "카카오페이"])
   eq("kpay2 detail", P("카카오페이\n쿠팡에서 32,900원 결제 완료"), ["pay", 32900, "쿠팡", "카카오페이"])
+  eq("biz out", P("출금 1,850,000원\n개인사업자통장(5678) → 1688구매대행"), ["out", 1850000, "1688구매대행", "카카오뱅크"])
+  eq("biz in", P("입금 3,420,000원\n쿠팡 → 개인사업자통장(5678)\n잔액 5,000,000원"), ["in", 3420000, "쿠팡", "카카오뱅크"])
   eq("ad", P("(광고) 지금 결제하면 5,000원 캐시백"), ["x", "거래 알림 아님"])
   eq("otp", P("인증번호 [123456] 을 입력해 주세요"), ["x", "거래 알림 아님"])
   eq("no amount", P("카드 결제가 승인되었습니다"), ["x", "금액 없음"])
   eq("no keyword", P("이번 주 5,000원 쿠폰이 도착했어요"), ["x", "거래 단어 없음"])
   eq("scheduled", P("내일 카드대금 결제 예정 금액은 350,000원입니다"), ["x", "거래 알림 아님"])
+  // 계좌 구분: 끝 4자리가 있으면 그 숫자, 없으면 은행 이름
+  eq("acct digits", [A("체크카드 결제 18,500원\n체크카드(1234) | 배달의민족"), A("입금 3,420,000원\n쿠팡 → 개인사업자통장(5678)"), A("출금 5,000원 계좌 ****5678 편의점")], ["1234", "5678", "5678"])
+  eq("acct by name", [A("NH pay\n[NH카드] 승인 4,500원 일시불 메가커피 역삼점"), A("카카오페이\n쿠팡에서 32,900원 결제 완료")], ["농협", "카카오페이"])
 
   // ----- 기록 / 자동 분류 / 배우기 -----
   const d = api.defaultData()
   let t0 = new Date(2026, 11, 24, 12, 0, 0).getTime()
   let r = api.ingest(d, "체크카드 결제 18,500원\n체크카드(1234) | 배달의민족", t0)
-  eq("auto cat", [r.tx.cat, r.ask, d.tx.length], ["식비", false, 1])
+  eq("auto cat", [r.tx.cat, r.ask, d.tx.length, r.tx.acct], ["식비", false, 1, "1234"])
+  eq("acct registered", d.accts.map((a) => [a.k, a.name, a.biz]), [["1234", "카카오뱅크 1234", false]])
   r = api.ingest(d, "체크카드 결제 18,500원\n체크카드(1234) | 배달의민족", t0 + 5000)
-  eq("dup ignored", [d.tx.length, /중복/.test(r.msg)], [1, true])
+  eq("dup ignored", [d.tx.length, /중복/.test(r.msg), r.tx], [1, true, null])
   r = api.ingest(d, "출금 7,000원\n체크카드(1234) | 동네이름모를가게", t0 + 600000)
   eq("unknown asks", [r.tx.cat, r.ask], ["", true])
   api.learn(d, "동네이름모를가게", "데이트")
@@ -51,7 +61,9 @@ async function main() {
   r = api.ingest(d, "출금 10,000원\n입출금통장(1234) → 카카오페이", t0 + 1300000)
   eq("self transfer excluded", [r.tx.cat, api.isSpend(r.tx)], [api.EXCLUDE, false])
   r = api.ingest(d, "입금 50,000원\n홍길동 → 입출금통장(1234)", t0 + 1400000)
-  eq("income not spend", [r.tx.kind, api.isSpend(r.tx), r.ask], ["in", false, false])
+  eq("income not spend", [r.tx.kind, api.isSpend(r.tx), api.isIn(r.tx), r.ask], ["in", false, true, false])
+  r = api.ingest(d, "출금 500,000원\n입출금통장(1234) → 월세", t0 + 1500000)
+  eq("rent -> 주거", r.tx.cat, "주거")
   // 카드 알림(가게 이름이 '카카오페이') + 카카오페이 알림(진짜 가게) → 한 건으로
   r = api.ingest(d, "[NH카드] 승인 21,000원 일시불 카카오페이", t0 + 2000000)
   const n1 = d.tx.length
@@ -61,39 +73,156 @@ async function main() {
   eq("cancel marks", [!!d.tx[0].cx, api.isSpend(d.tx[0])], [true, false])
   eq("log kept", d.log.length > 5 && d.log.length <= 40, true)
 
-  // ----- 잔소리 -----
-  const d2 = api.defaultData()
-  for (let i = 0; i < 10; i++) api.ingest(d2, "체크카드 결제 " + (15000 + i) + "원\n체크카드(1234) | 배달의민족", t0 - (i + 1) * 86400000)
-  let ni = api.nagInfo(d2, "배달의민족", t0)
-  eq("nag count", [ni.n, ni.line, ni.ask, ni.mood, ni.skip], [10, "이번 달 배달 10번 시켜먹었어요.", "그래도 시켜먹을건가요?", "shock", false])
-  d2.bypass[ni.id] = t0 + 1000
-  eq("nag bypass", api.nagInfo(d2, "쿠팡이츠", t0).skip, true)
-  eq("nag generic", api.nagInfo(d2, "무신사", t0).line, "이번 달 무신사에서 아직 쓴 돈이 없어요.")
+  // ----- 사업 계좌 -----
+  const b = api.defaultData()
+  eq("addacct", await api.handleUI(b, { type: "addacct", k: "5678", biz: true }), "사업 계좌 5678를 사업 계좌로 등록했어요")
+  eq("addacct bad", await api.handleUI(b, { type: "addacct", k: "56", biz: true }), "끝 4자리 숫자를 입력해 주세요")
+  r = api.ingest(b, "출금 1,850,000원\n개인사업자통장(5678) → 1688구매대행", t0)
+  const buy = r.tx
+  eq("biz buy", [buy.biz, buy.cat, r.ask, api.isSpend(buy), api.isOut(buy), r.msg], [1, "매입", false, false, true, "[사업] 기록: 1688구매대행 1,850,000원 (매입)"])
+  eq("biz acct renamed", b.accts.map((a) => [a.k, a.name, a.biz]), [["5678", "사업 카카오뱅크 5678", true]])
+  eq("biz buy tip", api.insight(b, buy, t0).text, "무엇을 몇 개 샀는지 적어주세요")
+  eq("setitems", await api.handleUI(b, { type: "setitems", id: buy.id, items: [{ n: " 실리콘 주걱 ", q: "500", a: 1250000 }, { n: "미니 가습기", q: 200, a: 600000 }, { n: "", q: 3 }] }), "품목을 적었어요")
+  eq("items saved", buy.items, [{ n: "실리콘 주걱", q: 500, a: 1250000 }, { n: "미니 가습기", q: 200, a: 600000 }])
+  r = api.ingest(b, "입금 3,420,000원\n쿠팡 → 개인사업자통장(5678)\n잔액 5,000,000원", t0 + 60000)
+  eq("biz settlement", [r.tx.biz, r.tx.kind, r.tx.cat, r.ask, api.isIn(r.tx)], [1, "in", "정산", false, true])
+  r = api.ingest(b, "출금 12,000원\n개인사업자통장(5678) → 이서준", t0 + 120000)
+  eq("biz unknown asks", [r.tx.cat, r.ask, api.insight(b, r.tx, t0).text], ["", true, "어떤 돈인지 골라주세요"])
+  eq("biz setcat", await api.handleUI(b, { type: "setcat", id: r.tx.id, cat: "페이백" }), "이서준 → 페이백")
+  r = api.ingest(b, "출금 15,000원\n개인사업자통장(5678) → 이서준", t0 + 180000)
+  eq("biz learned", [r.tx.cat, b.brules["out:이서준"], Object.keys(b.rules).length], ["페이백", "페이백", 0])
+  r = api.ingest(b, "체크카드 결제 9,000원\n체크카드(1234) | 김밥천국", t0 + 240000)
+  eq("personal stays personal", [r.tx.biz, r.tx.cat, api.isSpend(r.tx)], [undefined, "식비", true])
+  eq("personal total excludes biz", api.insight(b, r.tx, t0 + 240000).text, "오늘 1건, 9,000원 썼어요")
+  eq("biz tip", api.insight(b, buy, t0 + 240000).text, "이번 달 사업으로 나간 돈 1,877,000원이에요")
+  const csv = api.toCSV(b, "buy").split("\n")
+  eq("buy ledger csv", csv, ["날짜,받는 곳,품목,수량,금액,개당,메모", '2026-12-24,"1688구매대행","실리콘 주걱",500,1250000,2500,""', '2026-12-24,"1688구매대행","미니 가습기",200,600000,3000,""'])
+  eq("csv split", [api.toCSV(b, "biz").split("\n").length, api.toCSV(b, "personal").split("\n").length], [5, 2])
+  // 계좌를 개인 ↔ 사업으로 바꾸면 그 계좌 내역이 통째로 옮겨 갑니다
+  eq("setacct to biz", await api.handleUI(b, { type: "setacct", k: "1234", biz: true }), "카카오뱅크 1234 → 사업 계좌")
+  eq("moved to biz", [r.tx.biz, r.tx.cat, api.isSpend(r.tx)], [1, "", false])
+  await api.handleUI(b, { type: "setacct", k: "1234", biz: false })
+  eq("moved back", [r.tx.biz, r.tx.cat, api.isSpend(r.tx)], [undefined, "식비", true])
+  eq("delacct blocked", await api.handleUI(b, { type: "delacct", k: "1234" }), "내역이 있는 계좌는 지울 수 없어요")
+  eq("biz lines", api.maenunLines(b, t0 + 300000, true).map((x) => x.text).slice(0, 2), ["이번 달 1,543,000원 남았어요", "들어온 돈 3,420,000원, 나간 돈 1,877,000원"])
+
+  // ----- 예산 / 매눈 한마디 -----
+  const g = api.defaultData()
+  for (let i = 0; i < 9; i++) api.ingest(g, "체크카드 결제 " + (15000 + i) + "원\n체크카드(1234) | 배달의민족", t0 - (i + 1) * DAY)
+  r = api.ingest(g, "체크카드 결제 18,500원\n체크카드(1234) | 배달의민족", t0)
+  eq("delivery count", api.insight(g, r.tx, t0), { text: "이번 달 배달 10번째예요", mood: "glare" })
+  eq("budget save", [await api.handleUI(g, { type: "budget", total: "500,000", cats: { 식비: "100,000", 없는것: 5 } }), g.budget], ["예산을 저장했어요", { total: 500000, cats: { 식비: 100000 } }])
+  eq("cat budget over", api.insight(g, r.tx, t0), { text: "식비 예산을 53,536원 넘었어요", mood: "glare" })
+  g.budget.cats = { 식비: 180000 }
+  eq("cat budget near", api.insight(g, r.tx, t0), { text: "식비 예산의 85%를 썼어요", mood: "glare" })
+  g.budget = { total: 100000, cats: {} }
+  eq("total budget over", api.insight(g, r.tx, t0).text, "이번 달 예산을 53,536원 넘었어요")
+  g.budget = { total: 500000, cats: {} }
+  r = api.ingest(g, "출금 7,000원\n체크카드(1234) | 처음가는가게", t0 + 60000)
+  await api.handleUI(g, { type: "setcat", id: r.tx.id, cat: "문화", memo: "전시" })
+  eq("budget left + memo", [api.insight(g, r.tx, t0 + 60000), r.tx.memo], [{ text: "이번 달 예산 339,464원 남았어요", mood: "pleased" }, "전시"])
+  const lines = api.maenunLines(g, t0 + 60000, false).map((x) => x.text)
+  eq("home lines", [lines[0], lines[1], lines[2]], ["오늘 2건, 25,500원 썼어요", "이번 달 예산 339,464원 남았어요", "하루 42,400원씩 쓰면 딱 맞아요"])
+  eq("empty lines", api.maenunLines(api.defaultData(), t0, false), [{ text: "오늘은 아직 안 썼어요", mood: "rest" }])
+
+  // ----- 고정 지출 -----
+  const f = api.defaultData()
+  const at = (mo, day, h) => new Date(2026, mo, day, h || 10, 0, 0).getTime()
+  api.ingest(f, "카카오페이\n넷플릭스에서 17,000원 결제 완료", at(9, 20))
+  api.ingest(f, "카카오페이\n넷플릭스에서 17,000원 결제 완료", at(10, 20))
+  api.ingest(f, "출금 500,000원\n입출금통장(1234) → 월세", at(9, 25))
+  api.ingest(f, "출금 500,000원\n입출금통장(1234) → 월세", at(10, 25))
+  for (const [mo, day] of [[9, 3], [9, 17], [10, 2], [10, 20], [11, 5]]) api.ingest(f, "체크카드 결제 4,500원\n체크카드(1234) | 스타벅스", at(mo, day))
+  const now = at(11, 10)
+  let fx = api.recurring(f, now)
+  eq("recurring found", fx.map((x) => [x.m, x.amt, x.day, api.dayKey(x.next), x.paid, x.cat]), [["넷플릭스", 17000, 20, "2026-12-20", false, "구독"], ["월세", 500000, 25, "2026-12-25", false, "주거"]])
+  env0.notifications.length = 0
+  await api.scheduleReminders(f, now)
+  const byId = (id) => env0.notifications.find((n) => n.identifier === id)
+  eq("fixed reminder", [byId("gagyebu-fix-넷플릭스").title, byId("gagyebu-fix-넷플릭스").body, api.dayKey(byId("gagyebu-fix-넷플릭스").when), new Date(byId("gagyebu-fix-넷플릭스").when).getHours()], ["내일 나갈 돈", "넷플릭스 17,000원", "2026-12-19", 9])
+  eq("weekly + monthly scheduled", [api.dayKey(byId("gagyebu-weekly").when), new Date(byId("gagyebu-weekly").when).getHours(), api.dayKey(byId("gagyebu-monthly").when), byId("gagyebu-monthly").title], ["2026-12-13", 20, "2027-01-01", "12월 가계부"])
+  await api.handleUI(f, { type: "setopt", weekly: false, remind: false })
+  eq("reminders off", [!!byId("gagyebu-weekly"), !!byId("gagyebu-fix-넷플릭스"), !!byId("gagyebu-monthly")], [false, false, true])
+  const nf = f.tx.find((t) => t.m === "넷플릭스")
+  await api.handleUI(f, { type: "save", tx: { id: nf.id, amt: nf.amt, m: nf.m, cat: nf.cat, kind: "pay", ts: nf.ts, fixed: "off" } })
+  eq("fixed off by hand", api.recurring(f, now).map((x) => x.m), ["월세"])
+  const sb = f.tx.find((t) => t.m === "스타벅스")
+  await api.handleUI(f, { type: "save", tx: { id: sb.id, amt: sb.amt, m: sb.m, cat: sb.cat, kind: "pay", ts: sb.ts, fixed: "on" } })
+  eq("fixed on by hand", api.recurring(f, now).map((x) => x.m).sort(), ["스타벅스", "월세"])
+  api.ingest(f, "출금 500,000원\n입출금통장(1234) → 월세", at(11, 24))
+  const rent = api.recurring(f, at(11, 26)).find((x) => x.m === "월세")
+  eq("paid this month", [rent.paid, api.dayKey(rent.next)], [true, "2027-01-24"])
+
+  // ----- 화면에서 오는 요청 -----
+  const u = api.defaultData()
+  eq("manual add", await api.handleUI(u, { type: "save", tx: { amt: "12,000", m: "현금 떡볶이", cat: "식비", kind: "pay", ts: t0, memo: "현금" } }), "추가했어요")
+  eq("manual saved", [u.tx[0].amt, u.tx[0].m, u.tx[0].cat, u.tx[0].memo, u.tx[0].acct, u.rules["현금떡볶이"]], [12000, "현금 떡볶이", "식비", "현금", "직접", "식비"])
+  eq("manual income", [await api.handleUI(u, { type: "save", tx: { amt: 2500000, m: "월급", kind: "in", ts: t0 } }), api.isIn(u.tx[1]), api.needsCat(u.tx[1])], ["추가했어요", true, false])
+  eq("no amount", await api.handleUI(u, { type: "save", tx: { amt: "", m: "x" } }), "금액을 입력해 주세요")
+  eq("addcat", [await api.handleUI(u, { type: "addcat", n: "반려동물", i: "paw", c: "orange" }), u.cats[u.cats.length - 1]], ["반려동물 카테고리를 추가했어요", { n: "반려동물", i: "paw", c: "orange" }])
+  eq("addcat biz", [await api.handleUI(u, { type: "addcat", n: "샘플비", biz: true, io: "out" }), u.bcats[u.bcats.length - 1]], ["샘플비 카테고리를 추가했어요", { n: "샘플비", i: "tag", c: "gray", io: "out" }])
+  u.budget.cats.식비 = 1000
+  eq("delcat", [await api.handleUI(u, { type: "delcat", n: "식비" }), u.tx[0].cat, u.rules["현금떡볶이"], u.budget.cats], ["식비 카테고리를 지웠어요", "", undefined, {}])
+  eq("delcat buy blocked", await api.handleUI(u, { type: "delcat", n: "매입", biz: true, io: "out" }), "매입은 지울 수 없어요")
+  await api.handleUI(u, { type: "setopt", theme: "dark" })
+  eq("theme", u.set.theme, "dark")
+  const vs = api.viewState(u, { sheet: u.tx[0].id })
+  eq("viewState", [vs.version, vs.tx.length, vs.sheet, typeof vs.tips[u.tx[0].id].text, Array.isArray(vs.lines.p), Array.isArray(vs.fixed), vs.set.theme, vs.buy], ["2.0.0", 2, u.tx[0].id, "string", true, true, "dark", "매입"])
+  // 백업: 복사 → 되돌리기
+  await api.handleUI(u, { type: "copybackup" })
+  const backup = env0.pasteboard
+  await api.handleUI(u, { type: "del", id: u.tx[0].id })
+  eq("deleted", u.tx.length, 1)
+  eq("restore", [await api.handleUI(u, { type: "restore", text: backup }), u.tx.length], ["되돌렸어요 (내역 2건)", 2])
+  eq("restore bad", await api.handleUI(u, { type: "restore", text: "{oops" }), "백업 내용이 아니에요")
+  // (이 파일의 시험 데이터들은 저장 폴더 하나를 같이 써서, 그날 첫 저장을 한 b 에 백업 기록이 남습니다)
+  eq("daily snapshot", [api.Store.snaps().length, b.backupWhere, b.backupAt > 0], [1, "iCloud", true])
+  eq("restore snapshot", /^되돌렸어요/.test(await api.handleUI(u, { type: "restoresnap", date: api.Store.snaps()[0] })), true)
+  // 1.x 데이터에서 넘어오기
+  const old = api.migrate({ v: 1, tx: [{ id: "a", ts: t0, amt: 1000, m: "스타벅스", cat: "카페", src: "카카오뱅크", kind: "pay" }], rules: {}, cats: [{ n: "식비", e: "🍚" }, { n: "생활", e: "🏠" }, { n: "반려동물", e: "🐶" }], bypass: { x: 1 }, held: {}, log: [] })
+  eq("migrate", [old.v, old.cats, old.bypass, old.bcats.length, old.budget, old.set.theme], [2, [{ n: "식비", i: "bowl", c: "orange" }, { n: "생활", i: "cart", c: "mint" }, { n: "주거", i: "home", c: "cyan" }, { n: "반려동물", i: "tag", c: "gray" }], undefined, 7, { total: 0, cats: {} }, "auto"])
+
+  // ----- 위젯 -----
+  for (const fam of ["small", "medium", "large", "accessoryRectangular", "accessoryCircular", "accessoryInline"]) {
+    let ok = true
+    try { api.buildWidget(g, fam, t0 + 60000); api.buildWidget(api.defaultData(), fam, t0) } catch (e) { ok = String(e) }
+    eq("widget " + fam, ok, true)
+  }
+  const texts = (n) => (n.type === "text" ? [n.text] : (n.children || []).flatMap(texts))
+  const kinds = (n) => [n.type].concat((n.children || []).flatMap(kinds))
+  const wm = api.buildWidget(g, "medium", t0 + 60000)
+  eq("widget medium words", [texts(wm).includes("오늘 쓴 돈"), texts(wm).includes("25,500원"), texts(wm).includes("남은 예산 339,464원"), kinds(wm).filter((k) => k === "image").length], [true, true, true, 3])
 
   // ----- 실제 실행 흐름 -----
   const dir = tmp()
+  const own = (e) => e.notifications.filter((n) => /^gagyebu-t/.test(n.identifier))
   let env = await run({ dir, args: { plainTexts: ["출금 8,500원 · 잔액 31,500원", "체크카드(1234) | 스타벅스강남점"] } })
-  eq("run capture", [env.output, env.notifications.length, env.completed], ["기록: 스타벅스강남점 8,500원 (카페)", 0, true])
+  eq("run capture", [env.output, own(env).length, own(env)[0].title, own(env)[0].actions.length, own(env)[0].when > Date.now(), env.completed], ["SHEET 기록: 스타벅스강남점 8,500원 (카페)", 1, "스타벅스강남점 8,500원", 0, true, true])
+  env = await run({ dir, args: { plainTexts: ["(광고) 지금 결제하면 5,000원 캐시백"] } })
+  eq("run ignored", [env.output, own(env).length], ["무시: 거래 알림 아님", 0])
   env = await run({ dir, args: { plainTexts: ["출금 3,300원\n체크카드(1234) | 모르는곳"] } })
-  eq("run capture unknown -> notification", [env.output, env.notifications.length, env.notifications[0] && env.notifications[0].actions.length], ["기록: 모르는곳 3,300원 (미분류)", 1, 9])
+  eq("run capture unknown -> notification", [env.output, own(env).length, own(env)[0].title, own(env)[0].actions.length], ["SHEET 기록: 모르는곳 3,300원 (미분류)", 1, "어디에 쓴 돈인가요?", 9])
   const saved = JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8"))
-  eq("saved file", saved.tx.length, 2)
-  const act = env.notifications[0].actions[3]
+  eq("saved file", [saved.v, saved.tx.length, fs.readdirSync(path.join(dir, "gagyebu-data", "backup")).length], [2, 2, 1])
+  // 단축어의 두 번째 동작: 방금 결제를 화면 아래 시트로
+  let app = await run({ dir, config: { runsInApp: true }, args: { plainTexts: ["sheet"] } })
+  eq("sheet opens latest", [app.webviews.length, app.webviews[0].html.includes('"sheet":"' + saved.tx[1].id + '"'), app.removedPending.includes("gagyebu-" + saved.tx[1].id)], [1, true, true])
+  const act = own(env)[0].actions[3]
   const q = Object.fromEntries(new URL(act.url.replace("scriptable:///", "https://x/")).searchParams)
   env = await run({ dir, config: { runsInApp: true }, args: { queryParameters: q } })
   const saved2 = JSON.parse(fs.readFileSync(path.join(dir, "gagyebu-data", "data.json"), "utf8"))
-  eq("setcat via notification action", [saved2.tx[1].cat, saved2.rules["모르는곳"], env.webviews.length, env.removed.length], ["데이트", "데이트", 1, 1])
-  env = await run({ dir, args: { plainTexts: ["nagcheck 배달의민족"] } })
-  eq("nagcheck", env.output, "SHOW")
-  env = await run({ dir, args: { plainTexts: ["nag 배달의민족"] } })
-  eq("nag banner", [env.notifications.length, env.notifications[0].title], [1, "🐷 이번 달은 아직 배달을 안 시켰어요."])
+  eq("setcat via notification action", [saved2.tx[1].cat, saved2.rules["모르는곳"], env.webviews.length, env.removed.length > 0], ["데이트", "데이트", 1, true])
+  env = await run({ dir, config: { runsInApp: true }, args: { queryParameters: { act: "sheet", id: saved.tx[0].id } } })
+  eq("open from notification tap", env.webviews[0].html.includes('"sheet":"' + saved.tx[0].id + '"'), true)
   env = await run({ dir, config: { runsInWidget: true, widgetFamily: "small" } })
   eq("widget set", !!env.widget && env.widget.children.length > 3, true)
   env = await run({ dir, args: { shortcutParameter: { title: "출금 2,000원", body: "체크카드(1234) | GS25 역삼점" } } })
-  eq("dictionary param", env.output, "기록: GS25 역삼점 2,000원 (식비)")
+  eq("dictionary param", env.output, "SHEET 기록: GS25 역삼점 2,000원 (식비)")
+  env = await run({ dir })
+  eq("plain run", /^오늘 지출 [\d,]+원 \(\d+건\)$/.test(env.output), true)
   // 업데이트: 새 코드를 내려받아 자기 파일을 바꿉니다
   const self = path.join(dir, "가계부.js")
-  const code = fs.readFileSync(path.join(__dirname, "..", "gagyebu.js"), "utf8")
+  const code = fs.readFileSync(CODE_PATH, "utf8")
   fs.writeFileSync(self, code)
   env = await run({ dir, config: { runsInApp: true }, args: { queryParameters: { act: "update" } }, request: async () => code })
   eq("update: already latest", /이미 최신/.test(env.webviews[0].html), true)
@@ -108,6 +237,13 @@ async function main() {
   fs.writeFileSync(path.join(dir2, "gagyebu-data", "data.json"), "{broken")
   env = await run({ dir: dir2, args: { plainTexts: ["출금 1,000원\n체크카드(1234) | 스타벅스"] } })
   eq("broken file not overwritten", [env.output, fs.readFileSync(path.join(dir2, "gagyebu-data", "data.json"), "utf8"), fs.existsSync(path.join(dir2, "gagyebu-data", "inbox.txt"))], ["보관: 나중에 반영", "{broken", true])
+  // 1.x 로 쓰던 데이터 파일을 그대로 읽어 이어 씁니다
+  const dir3 = tmp()
+  fs.mkdirSync(path.join(dir3, "gagyebu-data"))
+  fs.writeFileSync(path.join(dir3, "gagyebu-data", "data.json"), JSON.stringify({ v: 1, tx: [{ id: "a", ts: Date.now() - 60000, amt: 4500, m: "스타벅스", cat: "카페", src: "카카오뱅크", kind: "pay" }], rules: { 동네가게: "데이트" }, cats: [{ n: "식비", e: "🍚" }, { n: "카페", e: "☕" }, { n: "데이트", e: "💕" }], bypass: {}, held: {}, log: [] }))
+  env = await run({ dir: dir3, args: { plainTexts: ["출금 7,000원\n체크카드(1234) | 동네가게"] } })
+  const up = JSON.parse(fs.readFileSync(path.join(dir3, "gagyebu-data", "data.json"), "utf8"))
+  eq("v1 data carried over", [env.output, up.v, up.tx.length, up.cats.map((c) => c.n).join(" "), up.bypass], ["SHEET 기록: 동네가게 7,000원 (데이트)", 2, 2, "식비 카페 데이트 주거", undefined])
 
   console.log(`\n${pass} passed, ${fail} failed`)
   process.exit(fail ? 1 : 0)

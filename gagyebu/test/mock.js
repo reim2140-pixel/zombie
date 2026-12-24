@@ -13,9 +13,11 @@ class WText {
   constructor(text) { this.type = "text"; this.text = text; this.lineLimit = 0; this.align = "left" }
   leftAlignText() { this.align = "left" } centerAlignText() { this.align = "center" } rightAlignText() { this.align = "right" }
 }
+class WImage { constructor(image) { this.type = "image"; this.image = image; this.imageSize = null; this.tintColor = null } }
 class WStack {
   constructor() { this.type = "stack"; this.children = []; this.dir = "h"; this.spacing = 0; this.alignC = "top" }
   addText(t) { const x = new WText(t); this.children.push(x); return x }
+  addImage(im) { const x = new WImage(im); this.children.push(x); return x }
   addSpacer(len) { const x = { type: "spacer", length: len === undefined ? null : len }; this.children.push(x); return x }
   addStack() { const x = new WStack(); this.children.push(x); return x }
   setPadding(t, l, b, r) { this.padding = [t, l, b, r] }
@@ -27,7 +29,7 @@ class ListWidget extends WStack { constructor() { super(); this.dir = "v"; this.
 function makeEnv(opts) {
   const dir = opts.dir
   fs.mkdirSync(dir, { recursive: true })
-  const env = { notifications: [], removed: [], output: undefined, widget: null, opened: [], pasteboard: "", webviews: [], completed: false }
+  const env = { notifications: [], removed: [], removedPending: [], output: undefined, widget: null, opened: [], pasteboard: "", webviews: [], completed: false }
   const fm = {
     fileExists: (p) => fs.existsSync(p),
     readString: (p) => fs.readFileSync(p, "utf8"),
@@ -39,12 +41,15 @@ function makeEnv(opts) {
     documentsDirectory: () => dir,
     modificationDate: (p) => fs.statSync(p).mtime,
     downloadFileFromiCloud: async () => {},
+    listContents: (p) => fs.readdirSync(p),
   }
   class Notification {
-    constructor() { this.actions = []; this.userInfo = {} }
+    constructor() { this.actions = []; this.userInfo = {}; this.when = null }
     addAction(title, url) { this.actions.push({ title, url }) }
-    async schedule() { env.notifications.push(this) }
+    setTriggerDate(d) { this.when = d.getTime() }
+    async schedule() { env.notifications = env.notifications.filter((n) => !this.identifier || n.identifier !== this.identifier); env.notifications.push(this) }
     static async removeDelivered(ids) { env.removed.push(...ids) }
+    static async removePending(ids) { env.removedPending.push(...ids); env.notifications = env.notifications.filter((n) => !ids.includes(n.identifier)) }
   }
   class Alert { addAction() {} async present() { return 0 } }
   class Request { constructor(url) { this.url = url } async loadString() { if (opts.request) return opts.request(this.url); throw new Error("no network") } }
@@ -60,6 +65,9 @@ function makeEnv(opts) {
     Script: { name: () => "가계부", complete: () => { env.completed = true }, setShortcutOutput: (v) => { env.output = v }, setWidget: (w) => { env.widget = w } },
     FileManager: { local: () => fm, iCloud: () => fm },
     Notification, Alert, Request, Color, Font, Size, ListWidget,
+    SFSymbol: { named: (name) => ({ name, applyFont() {}, image: { sf: name } }) },
+    Data: { fromBase64String: (s) => ({ b64: s }) },
+    Image: { fromData: (d) => ({ png: d.b64 }) },
     WebView: WebViewClass,
     Safari: { open: (u) => env.opened.push(u) },
     Pasteboard: { copy: (s) => { env.pasteboard = s } },
@@ -69,7 +77,9 @@ function makeEnv(opts) {
   return { env, globals }
 }
 
-const CODE = () => fs.readFileSync(path.join(__dirname, "..", "gagyebu.js"), "utf8")
+// 시험할 파일: 기본은 아이폰에 넣는 gagyebu.js, GAGYEBU_CODE 로 다른 빌드를 지정할 수 있습니다.
+const CODE_PATH = process.env.GAGYEBU_CODE || path.join(__dirname, "..", "gagyebu.js")
+const CODE = () => fs.readFileSync(CODE_PATH, "utf8")
 
 // 스크립트의 함수들만 꺼내 씁니다 (main 은 실행하지 않음).
 async function load(opts) {
@@ -104,4 +114,4 @@ function widgetHTML(w, width, height, dark) {
   return `<div style="width:${width}px;height:${height}px;border-radius:22px;overflow:hidden;background:${col(w.backgroundColor, dark ? "#191919" : "#fff")};display:flex;flex-direction:column;font-family:-apple-system,'Noto Sans KR','Noto Sans CJK KR',sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.18)"><div style="flex:1;display:flex;flex-direction:column;min-height:0">${node(Object.assign(Object.create(Object.getPrototypeOf(w)), w, { size: null }), "v").replace('style="', 'style="flex:1;')}</div></div>`
 }
 
-module.exports = { makeEnv, load, run, widgetHTML }
+module.exports = { makeEnv, load, run, widgetHTML, CODE_PATH }

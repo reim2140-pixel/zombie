@@ -1,17 +1,43 @@
 // ===== 자동 가계부 (GAGYEBU_SCRIPT_MARK) =====
 // Scriptable 앱에서 돌아가는 스크립트입니다. 데이터는 아이폰 안(스크립트 폴더의 gagyebu-data)에만 저장됩니다.
-const VERSION = "1.0.0"
+const VERSION = "2.0.0"
 const UPDATE_URL = "https://raw.githubusercontent.com/reim2140-pixel/zombie/claude/sleepy-dirac-3yqk5q/gagyebu/gagyebu.js"
 const DATA_DIR = "gagyebu-data"
 const EXCLUDE = "제외"
 const UNKNOWN = "알 수 없음"
+const BUY = "매입"
 const MIN = 60000
+const DAY = 86400000
 
+// 개인 카테고리 (i: 그림, c: 색)
 const DEFAULT_CATS = [
-  { n: "식비", e: "🍚" }, { n: "카페", e: "☕" }, { n: "쇼핑", e: "🛍️" }, { n: "데이트", e: "💕" },
-  { n: "교통", e: "🚌" }, { n: "생활", e: "🏠" }, { n: "구독", e: "📺" }, { n: "의료", e: "💊" },
-  { n: "문화", e: "🎬" }, { n: "기타", e: "📦" },
+  { n: "식비", i: "bowl", c: "orange" }, { n: "카페", i: "cup", c: "yellow" }, { n: "쇼핑", i: "bag", c: "pink" },
+  { n: "데이트", i: "heart", c: "rose" }, { n: "교통", i: "bus", c: "blue" }, { n: "생활", i: "cart", c: "mint" },
+  { n: "주거", i: "home", c: "cyan" }, { n: "구독", i: "play", c: "violet" }, { n: "의료", i: "plus", c: "red" },
+  { n: "문화", i: "ticket", c: "lime" }, { n: "기타", i: "dots", c: "gray" },
 ]
+// 사업 카테고리 (io: 나간 돈 out / 들어온 돈 in)
+const DEFAULT_BCATS = [
+  { n: BUY, i: "box", c: "violet", io: "out" }, { n: "페이백", i: "gift", c: "pink", io: "out" },
+  { n: "광고비", i: "mega", c: "orange", io: "out" }, { n: "배송", i: "truck", c: "blue", io: "out" },
+  { n: "기타", i: "dots", c: "gray", io: "out" },
+  { n: "정산", i: "coin", c: "mint", io: "in" }, { n: "기타 입금", i: "dots", c: "gray", io: "in" },
+]
+// 색: [화이트 모드, 다크 모드]
+const COLORS = {
+  orange: ["#B45A00", "#FFB45C"], yellow: ["#8A6A00", "#FFD95C"], pink: ["#B8127F", "#FF8FD6"], rose: ["#C92A4B", "#FF8A9B"],
+  red: ["#C7372B", "#FF8272"], blue: ["#1E5FD0", "#7FB2FF"], cyan: ["#0A7C96", "#5EE6FF"], mint: ["#0B8A6C", "#5CF2D0"],
+  lime: ["#5C7A00", "#C8FF4D"], violet: ["#5B3DF5", "#B3A1FF"], gray: ["#5E5B73", "#C4C2D6"],
+}
+// 위젯에서 쓰는 아이폰 기본 그림 이름
+const SF = {
+  bowl: "fork.knife", cup: "cup.and.saucer.fill", bag: "bag.fill", heart: "heart.fill", bus: "bus.fill", cart: "cart.fill",
+  home: "house.fill", play: "play.rectangle.fill", plus: "cross.case.fill", ticket: "ticket.fill", dots: "ellipsis",
+  box: "shippingbox.fill", gift: "gift.fill", mega: "megaphone.fill", truck: "box.truck.fill", coin: "wonsign.circle.fill",
+  tag: "tag.fill", paw: "pawprint.fill", book: "book.fill", gym: "dumbbell.fill", plane: "airplane", phone: "phone.fill",
+  shirt: "tshirt.fill", game: "gamecontroller.fill", q: "questionmark", swap: "arrow.left.arrow.right",
+}
+const OLD_EMOJI = { "🍚": "bowl", "☕": "cup", "🛍️": "bag", "🛍": "bag", "💕": "heart", "🚌": "bus", "🏠": "home", "📺": "play", "💊": "plus", "🎬": "ticket", "📦": "dots" }
 
 // 가게 이름에 이 글자가 들어 있으면 해당 카테고리로 자동 분류합니다. (직접 고른 가게가 항상 우선)
 const RULE_TABLE = [
@@ -22,19 +48,21 @@ const RULE_TABLE = [
   ["구독", "넷플릭스 NETFLIX 유튜브 YOUTUBE 멜론 지니뮤직 스포티파이 SPOTIFY 디즈니 티빙 웨이브 왓챠 쿠팡와우 APPLE.COM 구글플레이 GOOGLE SK텔레콤 SKT LG유플러스 통신요금 ICLOUD CHATGPT OPENAI CLAUDE ANTHROPIC"],
   ["의료", "병원 의원 약국 치과 한의원 안과 피부과 내과 이비인후과 정형외과 메디컬 클리닉"],
   ["문화", "CGV 롯데시네마 메가박스 영화 교보문고 예스24 YES24 알라딘 인터파크 노래 PC방 피시방 볼링 당구 티켓 스팀 STEAM 닌텐도"],
-  ["생활", "이마트 홈플러스 롯데마트 코스트코 마켓컬리 컬리 하나로마트 다이소 미용 헤어 세탁 관리비 전기요금 도시가스 수도요금 철물 문구"],
+  ["주거", "월세 관리비 전기요금 도시가스 수도요금 한국전력 임대료"],
+  ["생활", "이마트 홈플러스 롯데마트 코스트코 마켓컬리 컬리 하나로마트 다이소 미용 헤어 세탁 철물 문구"],
 ]
-
-// 특정 앱을 열 때 띄우는 "잔소리" 묶음. 같은 묶음의 가게는 횟수를 합쳐서 셉니다.
-const NAG_GROUPS = [
-  { id: "배달", apps: ["배달의민족", "배민", "쿠팡이츠", "요기요", "땡겨요"], keys: ["배달의민족", "배민", "우아한형제들", "쿠팡이츠", "요기요", "땡겨요"] },
+// 사업 계좌용 자동 분류: [나간 돈/들어온 돈, 카테고리, 글자들]
+const BIZ_TABLE = [
+  ["out", BUY, "알리바바 알리익스프레스 ALIBABA ALIEXPRESS 1688 타오바오 TAOBAO 배대지 구매대행 사입"],
+  ["out", "광고비", "쿠팡광고 네이버광고 광고 META FACEBOOK 페이스북 인스타그램 구글애즈"],
+  ["out", "배송", "택배 대한통운 한진 롯데글로벌 로젠 우체국 물류"],
+  ["in", "정산", "쿠팡 COUPANG 정산 스마트스토어 네이버파이낸셜 11번가 지마켓 옥션"],
 ]
-// "그래도 할래요"를 누르면 돌아갈 앱 주소
-const APP_SCHEMES = { "배달의민족": "baemin://", "배민": "baemin://", "쿠팡이츠": "coupangeats://", "요기요": "yogiyoapp://", "쿠팡": "coupang://" }
+const DELIVERY = ["배달의민족", "배민", "우아한형제들", "쿠팡이츠", "요기요", "땡겨요"]
 
 // ---------- 공통 도구 ----------
 const pad2 = (n) => String(n).padStart(2, "0")
-const won = (n) => String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+const won = (n) => { const v = Math.round(Number(n) || 0); return (v < 0 ? "-" : "") + String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ",") }
 const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) }
 const monthKey = (ts) => dayKey(ts).slice(0, 7)
 const hhmm = (ts) => { const d = new Date(ts); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) }
@@ -42,45 +70,80 @@ const norm = (s) => String(s || "").toLowerCase().replace(/\(주\)|주식회사|
 const newId = (ts) => "t" + ts.toString(36) + Math.floor(Math.random() * 1679616).toString(36)
 const safeJSON = (o) => JSON.stringify(o).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")
 const cut = (s, n) => { const a = Array.from(String(s)); return a.length > n ? a.slice(0, n - 1).join("") + "…" : a.join("") }
+const daysIn = (y, m) => new Date(y, m + 1, 0).getDate()
 
-const BUILTIN = []
-for (const row of RULE_TABLE) for (const w of row[1].split(" ")) if (w) BUILTIN.push({ k: norm(w), cat: row[0] })
-BUILTIN.sort((a, b) => b.k.length - a.k.length)
+const table = (rows, idx) => {
+  const out = []
+  for (const row of rows) for (const w of row[idx].split(" ")) if (w) out.push({ k: norm(w), cat: row[idx - 1], io: idx === 2 ? row[0] : "" })
+  return out.sort((a, b) => b.k.length - a.k.length)
+}
+const BUILTIN = table(RULE_TABLE, 1)
+const BIZ_BUILTIN = table(BIZ_TABLE, 2)
+const DELIVERY_KEYS = DELIVERY.map(norm)
+const hitKey = (key, k) => (/^[a-z0-9]+$/.test(k) && k.length <= 3 ? key.startsWith(k) : key.includes(k))
 
 const RE_PG = /카카오페이|네이버페이|네이버파이낸셜|토스페이|이니시스|나이스페이|NICE|KCP|페이코|PAYCO|스마일페이|SSG페이|쓱페이|삼성페이|애플페이/i
 const RE_SELF = /카카오페이|페이머니|충전|카드대금|결제대금|NH카드|농협카드|세이프박스|저금통|내\s*계좌|본인/i
 
 function defaultData() {
-  return { v: 1, tx: [], rules: {}, cats: DEFAULT_CATS.map((c) => ({ n: c.n, e: c.e })), bypass: {}, held: {}, log: [] }
+  return {
+    v: 2, tx: [], rules: {}, brules: {},
+    cats: DEFAULT_CATS.map((c) => Object.assign({}, c)), bcats: DEFAULT_BCATS.map((c) => Object.assign({}, c)),
+    accts: [], budget: { total: 0, cats: {} }, fixed: { on: {}, off: {} },
+    set: { theme: "auto", weekly: true, monthly: true, remind: true }, log: [], backupAt: 0, backupWhere: "",
+  }
 }
 function migrate(d) {
   const base = defaultData()
   for (const k of Object.keys(base)) if (d[k] === undefined || d[k] === null) d[k] = base[k]
   if (!Array.isArray(d.cats) || !d.cats.length) d.cats = base.cats
+  if (!Array.isArray(d.bcats) || !d.bcats.length) d.bcats = base.bcats
+  // 1.x 에서 넘어온 데이터: 이모지 카테고리를 그림 + 색으로 바꿉니다.
+  d.cats = d.cats.map((c) => {
+    if (c.i && c.c) return c
+    const def = DEFAULT_CATS.find((x) => x.n === c.n)
+    return { n: c.n, i: def ? def.i : OLD_EMOJI[c.e] || "tag", c: def ? def.c : "gray" }
+  })
+  if ((d.v || 1) < 2 && !d.cats.some((c) => c.n === "주거")) {
+    const at = d.cats.findIndex((c) => c.n === "생활")
+    d.cats.splice(at < 0 ? d.cats.length : at + 1, 0, { n: "주거", i: "home", c: "cyan" })
+  }
+  for (const k of ["budget", "fixed", "set"]) d[k] = Object.assign({}, base[k], d[k])
+  d.budget.cats = d.budget.cats || {}
+  d.fixed.on = d.fixed.on || {}; d.fixed.off = d.fixed.off || {}
+  delete d.bypass; delete d.held
+  d.v = 2
   return d
 }
-const catEmoji = (data, cat) => {
-  if (cat === EXCLUDE) return "↔️"
-  const c = data.cats.find((x) => x.n === cat)
-  return c ? c.e : "❓"
+const catList = (data, t) => (t.biz ? data.bcats.filter((c) => c.io === (t.kind === "in" ? "in" : "out")) : data.cats)
+const catInfo = (data, t) => {
+  if (t.cat === EXCLUDE) return { n: EXCLUDE, i: "swap", c: "gray" }
+  if (!t.biz && t.kind === "in") return { n: "수입", i: "coin", c: "mint" }
+  return catList(data, t).find((x) => x.n === t.cat) || { n: "", i: "q", c: "pink" }
 }
-const isSpend = (t) => (t.kind === "pay" || t.kind === "out") && !t.cx && t.cat !== EXCLUDE
+const isOut = (t) => (t.kind === "pay" || t.kind === "out") && !t.cx && t.cat !== EXCLUDE
+const isIn = (t) => t.kind === "in" && !t.cx && t.cat !== EXCLUDE
+const isSpend = (t) => isOut(t) && !t.biz
+const needsCat = (t) => !t.cx && !t.cat && (t.biz ? true : t.kind !== "in")
 const sumAmt = (list) => list.reduce((s, t) => s + t.amt, 0)
 const spendOnDay = (data, key) => data.tx.filter((t) => isSpend(t) && dayKey(t.ts) === key).sort((a, b) => b.ts - a.ts)
 const spendInMonth = (data, ym) => data.tx.filter((t) => isSpend(t) && monthKey(t.ts) === ym)
-const uncategorized = (data) => data.tx.filter((t) => isSpend(t) && !t.cat).sort((a, b) => b.ts - a.ts)
+const uncategorized = (data) => data.tx.filter(needsCat).sort((a, b) => b.ts - a.ts)
 
 // ---------- 자동 분류 ----------
 function categorize(data, merchant) {
   const key = norm(merchant)
   if (!key || merchant === UNKNOWN) return ""
   if (data.rules[key]) return data.rules[key]
-  for (const r of BUILTIN) {
-    const ascii = /^[a-z0-9]+$/.test(r.k)
-    if (ascii && r.k.length <= 3 ? key.startsWith(r.k) : key.includes(r.k)) {
-      return data.cats.some((c) => c.n === r.cat) ? r.cat : ""
-    }
-  }
+  for (const r of BUILTIN) if (hitKey(key, r.k)) return data.cats.some((c) => c.n === r.cat) ? r.cat : ""
+  return ""
+}
+function categorizeBiz(data, merchant, kind) {
+  const io = kind === "in" ? "in" : "out"
+  const key = norm(merchant)
+  if (!key || merchant === UNKNOWN) return ""
+  if (data.brules[io + ":" + key]) return data.brules[io + ":" + key]
+  for (const r of BIZ_BUILTIN) if (r.io === io && hitKey(key, r.k)) return data.bcats.some((c) => c.n === r.cat && c.io === io) ? r.cat : ""
   return ""
 }
 function learn(data, merchant, cat) {
@@ -88,13 +151,42 @@ function learn(data, merchant, cat) {
   const key = norm(merchant)
   if (key.length < 2) return
   data.rules[key] = cat
-  for (const t of data.tx) if (isSpend(t) && !t.cat && norm(t.m) === key) t.cat = cat
+  for (const t of data.tx) if (!t.biz && isOut(t) && !t.cat && norm(t.m) === key) t.cat = cat
+}
+function learnTx(data, t) {
+  if (!t.biz) { if (t.kind !== "in") learn(data, t.m, t.cat); return }
+  if (!t.cat || !t.m || t.m === UNKNOWN || RE_PG.test(t.m)) return
+  const key = norm(t.m)
+  if (key.length < 2) return
+  const io = t.kind === "in" ? "in" : "out"
+  data.brules[io + ":" + key] = t.cat
+  for (const x of data.tx) if (x.biz && !x.cx && !x.cat && (x.kind === "in" ? "in" : "out") === io && norm(x.m) === key) x.cat = t.cat
+}
+
+// ---------- 계좌 (개인 / 사업) ----------
+function touchAcct(data, key, src) {
+  let a = data.accts.find((x) => x.k === key)
+  if (!a) { a = { k: key, name: /^\d{4}$/.test(key) ? src + " " + key : key, biz: false }; data.accts.push(a) }
+  else if (a.auto && /^\d{4}$/.test(key) && src && src !== "기타") { a.name = (a.biz ? "사업 " : "") + src + " " + key; delete a.auto }
+  return a
+}
+function setAcctBiz(data, key, biz) {
+  const a = data.accts.find((x) => x.k === key)
+  if (!a) return
+  a.biz = !!biz
+  for (const t of data.tx) {
+    if (t.acct !== key) continue
+    if (biz) t.biz = 1; else delete t.biz
+    if (t.cx || t.cat === EXCLUDE) continue
+    t.cat = t.biz ? categorizeBiz(data, t.m, t.kind) : t.kind === "in" ? "" : categorize(data, t.m)
+    t.auto = 1
+  }
 }
 
 // ---------- 알림 글자 읽기 ----------
 const RE_SKIP = /인증\s*(번호|코드)|일회용|OTP|\(광고\)|\[광고\]|결제\s*예정|출금\s*예정|이체\s*예정|청구\s*금액|명세서|한도\s*(안내|변경|초과)|거절|실패|미승인|승인\s*요청|결제\s*요청/i
 const RE_BAL = /(거래\s*후\s*잔액|잔여\s*잔액|잔여\s*한도|이용\s*한도|잔액|출금\s*가능\s*금액|총\s*누적|누적|이용\s*가능)\s*[:：]?\s*-?[\d,]+\s*원?/g
-const RE_ACCT = /(입출금통장|입출금계좌|모임통장|개인사업자통장|저금통|세이프박스|통장|계좌|체크카드|신용카드|카드)\s*(\([^)]*\)|\[[^\]]*\])?\s*$/
+const RE_ACCT = /(입출금통장|입출금계좌|모임통장|개인사업자통장|사업자통장|저금통|세이프박스|통장|계좌|체크카드|신용카드|카드)\s*(\([^)]*\)|\[[^\]]*\])?\s*$/
 const RE_AMT = /([\d,]*\d)\s*원/g
 
 function detectKind(text) {
@@ -107,10 +199,15 @@ function detectKind(text) {
 }
 function detectSrc(text) {
   if (/NH\s*카드|NH\s*pay|NH\s*농협|농협\s*카드|올원|콕뱅크|^\s*\[?NH/i.test(text)) return "농협"
-  if (/카카오뱅크|체크카드\s*\(|입출금통장|세이프박스|모임통장|저금통/.test(text)) return "카카오뱅크"
+  if (/카카오뱅크|체크카드\s*\(|입출금통장|사업자통장|세이프박스|모임통장|저금통/.test(text)) return "카카오뱅크"
   if (/카카오페이|페이머니/.test(text)) return "카카오페이"
   if (/NH|농협/i.test(text)) return "농협"
   return "기타"
+}
+// 알림에 계좌·카드 끝 4자리가 있으면 그 번호로, 없으면 은행 이름으로 계좌를 구분합니다.
+function detectAcct(text, src) {
+  const m = text.match(/(?:통장|계좌|카드)\s*\(\s*(\d{4})\s*\)/) || text.match(/\(\s*(\d{4})\s*\)/) || text.match(/[*＊]{2,}-?(\d{4})(?!\d)/)
+  return m ? m[1] : src
 }
 function cleanMerchant(s) {
   s = String(s || "").replace(RE_BAL, " ").replace(/\[[^\]]*\]/g, " ").replace(/[\d,]*\d\s*원/g, " ")
@@ -167,7 +264,8 @@ function parseNotice(raw) {
   while ((m = RE_AMT.exec(noBal))) { const v = parseInt(m[1].replace(/,/g, ""), 10); if (v > 0) { amt = v; break } }
   if (!amt) return { ok: false, why: "금액 없음" }
   const merchant = extractMerchant(text, kind) || UNKNOWN
-  return { ok: true, kind, amt, merchant, src: detectSrc(text) }
+  const src = detectSrc(text)
+  return { ok: true, kind, amt, merchant, src, acct: detectAcct(text, src) }
 }
 
 // 알림 한 건을 가계부에 반영합니다.
@@ -180,78 +278,193 @@ function ingest(data, raw, now) {
   const p = parseNotice(text)
   if (!p.ok) return logit("무시: " + p.why)
 
+  const ac = touchAcct(data, p.acct, p.src)
+  const biz = ac.biz ? 1 : 0
+  const same = (t) => (t.biz ? 1 : 0) === biz
+  const tag = biz ? "[사업] " : ""
+  const mk = (kind) => { const t = { id: newId(now), ts: now, amt: p.amt, m: p.merchant, cat: "", src: p.src, acct: ac.k, kind }; if (biz) t.biz = 1; return t }
+
   if (p.kind === "cancel") {
     const key = norm(p.merchant)
-    const hit = data.tx.filter((t) => (t.kind === "pay" || t.kind === "out") && !t.cx && t.amt === p.amt && now - t.ts < 90 * 86400000)
+    const hit = data.tx.filter((t) => same(t) && (t.kind === "pay" || t.kind === "out") && !t.cx && t.amt === p.amt && now - t.ts < 90 * DAY)
       .sort((a, b) => b.ts - a.ts)
       .find((t) => p.merchant === UNKNOWN || t.m === UNKNOWN || norm(t.m) === key || RE_PG.test(t.m))
-    if (hit) { hit.cx = now; return logit("취소 처리: " + hit.m + " " + won(p.amt) + "원") }
-    const t = { id: newId(now), ts: now, amt: p.amt, m: p.merchant, cat: "", src: p.src, kind: "in", memo: "취소/환불" }
+    if (hit) { hit.cx = now; return logit(tag + "취소 처리: " + hit.m + " " + won(p.amt) + "원") }
+    const t = mk("in"); t.memo = "취소/환불"; t.cat = EXCLUDE
     data.tx.push(t); res.tx = t
-    return logit("환불 기록: " + p.merchant + " " + won(p.amt) + "원")
+    return logit(tag + "환불 기록: " + p.merchant + " " + won(p.amt) + "원")
   }
   if (p.kind === "in") {
-    const t = { id: newId(now), ts: now, amt: p.amt, m: p.merchant, cat: "", src: p.src, kind: "in" }
-    data.tx.push(t); res.tx = t
-    return logit("입금 기록: " + p.merchant + " " + won(p.amt) + "원")
+    const t = mk("in")
+    if (RE_SELF.test(p.merchant)) t.cat = EXCLUDE
+    else if (biz) { t.cat = categorizeBiz(data, p.merchant, "in"); t.auto = 1 }
+    else if (data.rules[norm(p.merchant)] === EXCLUDE) t.cat = EXCLUDE
+    data.tx.push(t); res.tx = t; res.ask = needsCat(t)
+    return logit(tag + "입금 기록: " + p.merchant + " " + won(p.amt) + "원" + (biz ? " (" + (t.cat || "미분류") + ")" : ""))
   }
 
   // 같은 결제가 카드 앱과 간편결제 앱에서 따로 알림 올 때 한 건으로 합칩니다.
-  const twin = data.tx.find((t) => isSpend(t) && t.amt === p.amt && Math.abs(now - t.ts) < 3 * MIN)
+  const twin = data.tx.find((t) => same(t) && isOut(t) && t.amt === p.amt && Math.abs(now - t.ts) < 3 * MIN)
   if (twin) {
     const newGeneric = RE_PG.test(p.merchant) || p.merchant === UNKNOWN
     const oldGeneric = RE_PG.test(twin.m) || twin.m === UNKNOWN
-    if (newGeneric && !oldGeneric) { if (p.src !== twin.src) twin.via = p.src; return logit("중복 합침: " + twin.m + " " + won(p.amt) + "원") }
+    if (newGeneric && !oldGeneric) { if (p.src !== twin.src) twin.via = p.src; return logit(tag + "중복 합침: " + twin.m + " " + won(p.amt) + "원") }
     if (oldGeneric && !newGeneric) {
       if (p.src !== twin.src) { twin.via = twin.src; twin.src = p.src }
       twin.m = p.merchant
-      if (!twin.cat || twin.auto) { twin.cat = categorize(data, p.merchant); twin.auto = 1 }
+      if (!twin.cat || twin.auto) { twin.cat = biz ? categorizeBiz(data, p.merchant, "out") : categorize(data, p.merchant); twin.auto = 1 }
       res.tx = twin; res.ask = !twin.cat
-      return logit("중복 합침: " + twin.m + " " + won(p.amt) + "원" + (twin.cat ? " (" + twin.cat + ")" : " (미분류)"))
+      return logit(tag + "중복 합침: " + twin.m + " " + won(p.amt) + "원" + (twin.cat ? " (" + twin.cat + ")" : " (미분류)"))
     }
   }
 
-  const t = { id: newId(now), ts: now, amt: p.amt, m: p.merchant, cat: "", src: p.src, kind: p.kind, auto: 1 }
+  const t = mk(p.kind)
+  t.auto = 1
   if (p.kind === "out" && RE_SELF.test(p.merchant)) t.cat = EXCLUDE
-  else t.cat = categorize(data, p.merchant)
+  else t.cat = biz ? categorizeBiz(data, p.merchant, "out") : categorize(data, p.merchant)
   data.tx.push(t)
   res.tx = t
   res.ask = !t.cat
-  return logit("기록: " + t.m + " " + won(t.amt) + "원 (" + (t.cat || "미분류") + ")")
+  return logit(tag + "기록: " + t.m + " " + won(t.amt) + "원 (" + (t.cat || "미분류") + ")")
 }
 
-// ---------- 잔소리(특정 앱 열 때) ----------
-function nagInfo(data, app, now) {
-  const a = norm(app)
-  const g = NAG_GROUPS.find((x) => x.apps.some((n) => norm(n) === a))
-  const id = g ? g.id : app
-  const keys = (g ? g.keys : [app]).map(norm).filter(Boolean)
-  const others = g ? [] : [].concat(...NAG_GROUPS.map((x) => x.keys.map(norm)))
-  const hits = spendInMonth(data, monthKey(now)).filter((t) => { const m = norm(t.m); return keys.some((k) => m.includes(k)) && !others.some((k) => m.includes(k)) })
-  const n = hits.length
-  const sum = sumAmt(hits)
-  let line, ask
-  if (g && g.id === "배달") {
-    line = n ? "이번 달 배달 " + n + "번 시켜먹었어요." : "이번 달은 아직 배달을 안 시켰어요."
-    ask = n ? "그래도 시켜먹을건가요?" : "정말 시켜먹을건가요?"
-  } else {
-    line = n ? "이번 달 " + app + "에서 " + n + "번 썼어요." : "이번 달 " + app + "에서 아직 쓴 돈이 없어요."
-    ask = n ? "그래도 쓸 건가요?" : "정말 쓸 건가요?"
+// ---------- 고정 지출 (매달 같은 곳에서 나가는 돈) ----------
+function recurring(data, now) {
+  const groups = {}
+  for (const t of data.tx) {
+    if (!isSpend(t) || t.m === UNKNOWN || RE_PG.test(t.m)) continue
+    const k = norm(t.m)
+    if (k.length < 2) continue
+    if (!groups[k]) groups[k] = []
+    groups[k].push(t)
   }
-  const recent = hits.some((t) => now - t.ts < 120 * MIN && now >= t.ts)
-  const skip = (data.bypass[id] || 0) > now || recent
-  const held = (data.held[monthKey(now)] || 0)
-  return { id, app, n, sum, sumText: won(sum), line, ask, mood: n >= 8 ? "shock" : n >= 3 ? "worry" : "calm", skip, held, scheme: APP_SCHEMES[app] || "" }
+  const out = []
+  for (const k of Object.keys(groups)) {
+    if (data.fixed.off[k]) continue
+    const list = groups[k].sort((a, b) => a.ts - b.ts)
+    const last = list[list.length - 1]
+    if (now - last.ts > 70 * DAY) continue
+    let ok = !!data.fixed.on[k]
+    if (!ok) {
+      const recent = list.filter((t) => now - t.ts < 100 * DAY)
+      const byMonth = {}
+      for (const t of recent) byMonth[monthKey(t.ts)] = (byMonth[monthKey(t.ts)] || 0) + 1
+      const months = Object.keys(byMonth)
+      if (months.length >= 2 && months.every((m) => byMonth[m] === 1)) {
+        const amts = recent.map((t) => t.amt)
+        const days = recent.map((t) => new Date(t.ts).getDate())
+        const spread = Math.max(...days) - Math.min(...days)
+        ok = Math.max(...amts) <= Math.min(...amts) * 1.15 && (spread <= 4 || spread >= 26)
+      }
+    }
+    if (!ok) continue
+    const ld = new Date(last.ts)
+    const day = ld.getDate()
+    const ny = ld.getFullYear() + (ld.getMonth() === 11 ? 1 : 0), nm = (ld.getMonth() + 1) % 12
+    const next = new Date(ny, nm, Math.min(day, daysIn(ny, nm)), 9, 0, 0, 0).getTime()
+    out.push({ k, m: last.m, amt: last.amt, cat: last.cat || "", day, last: last.ts, next, paid: monthKey(last.ts) === monthKey(now), id: last.id })
+  }
+  return out.sort((a, b) => a.next - b.next)
+}
+
+// ---------- 매눈 한마디 (매의 눈으로 지출을 지켜보는 캐릭터) ----------
+const weekStart = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime() }
+const spendBetween = (data, a, b) => sumAmt(data.tx.filter((t) => isSpend(t) && t.ts >= a && t.ts < b))
+const bizMonth = (data, ym) => {
+  const list = data.tx.filter((t) => t.biz && monthKey(t.ts) === ym)
+  const inn = sumAmt(list.filter(isIn)), out = sumAmt(list.filter(isOut))
+  return { inn, out, net: inn - out }
+}
+// 결제 한 건에 대해 매눈이 해 줄 말.  mood: watch 지켜봄 / glare 경고 / pleased 만족 / rest 쉼
+function insight(data, t, now) {
+  const ym = monthKey(t.ts)
+  if (t.biz) {
+    const b = bizMonth(data, ym)
+    if (needsCat(t)) return { text: "어떤 돈인지 골라주세요", mood: "watch" }
+    if (t.cat === BUY && !(t.items && t.items.length)) return { text: "무엇을 몇 개 샀는지 적어주세요", mood: "watch" }
+    if (t.kind === "in") return { text: "이번 달 들어온 돈 " + won(b.inn) + "원이에요", mood: "pleased" }
+    return { text: "이번 달 사업으로 나간 돈 " + won(b.out) + "원이에요", mood: b.net < 0 ? "glare" : "watch" }
+  }
+  if (t.kind === "in") return { text: won(t.amt) + "원 들어왔어요", mood: "pleased" }
+  const month = spendInMonth(data, ym)
+  const used = sumAmt(month)
+  if (t.cat && data.budget.cats[t.cat] > 0) {
+    const b = data.budget.cats[t.cat]
+    const u = sumAmt(month.filter((x) => x.cat === t.cat))
+    if (u > b) return { text: t.cat + " 예산을 " + won(u - b) + "원 넘었어요", mood: "glare" }
+    if (u >= b * 0.8) return { text: t.cat + " 예산의 " + Math.round((u / b) * 100) + "%를 썼어요", mood: "glare" }
+  }
+  const total = data.budget.total || 0
+  if (total && used > total) return { text: "이번 달 예산을 " + won(used - total) + "원 넘었어요", mood: "glare" }
+  const key = norm(t.m)
+  if (DELIVERY_KEYS.some((k) => key.includes(k))) {
+    const n = month.filter((x) => DELIVERY_KEYS.some((k) => norm(x.m).includes(k))).length
+    if (n >= 2) return { text: "이번 달 배달 " + n + "번째예요", mood: n >= 8 ? "glare" : "watch" }
+  }
+  if (t.m !== UNKNOWN && !RE_PG.test(t.m)) {
+    const n = month.filter((x) => norm(x.m) === key).length
+    if (n >= 3) return { text: "이번 달 " + cut(t.m, 10) + " " + n + "번째예요", mood: "watch" }
+  }
+  if (t.cat) {
+    const n = month.filter((x) => x.cat === t.cat).length
+    if (n >= 3) return { text: "이번 달 " + t.cat + " " + n + "번째예요", mood: "watch" }
+  }
+  if (total) return { text: "이번 달 예산 " + won(total - used) + "원 남았어요", mood: "pleased" }
+  const today = spendOnDay(data, dayKey(t.ts))
+  return { text: "오늘 " + today.length + "건, " + won(sumAmt(today)) + "원 썼어요", mood: "watch" }
+}
+// 홈 화면에서 매눈이 돌아가며 하는 말
+function maenunLines(data, now, biz) {
+  const out = []
+  const ym = monthKey(now)
+  const unc = uncategorized(data).filter((t) => !!t.biz === !!biz).length
+  if (unc) out.push({ text: "분류 안 한 돈이 " + unc + "건 있어요", mood: "watch" })
+  if (biz) {
+    const b = bizMonth(data, ym)
+    if (!b.inn && !b.out) out.push({ text: "이번 달 사업 내역이 아직 없어요", mood: "rest" })
+    else {
+      out.push({ text: "이번 달 " + (b.net >= 0 ? won(b.net) + "원 남았어요" : won(-b.net) + "원 더 나갔어요"), mood: b.net >= 0 ? "pleased" : "glare" })
+      out.push({ text: "들어온 돈 " + won(b.inn) + "원, 나간 돈 " + won(b.out) + "원", mood: "watch" })
+    }
+    const noItems = data.tx.filter((t) => t.biz && isOut(t) && t.cat === BUY && !(t.items && t.items.length)).length
+    if (noItems) out.push({ text: "품목을 안 적은 매입이 " + noItems + "건 있어요", mood: "watch" })
+    return out
+  }
+  const today = spendOnDay(data, dayKey(now))
+  const used = sumAmt(spendInMonth(data, ym))
+  const total = data.budget.total || 0
+  if (!today.length) out.push({ text: "오늘은 아직 안 썼어요", mood: "rest" })
+  else out.push({ text: "오늘 " + today.length + "건, " + won(sumAmt(today)) + "원 썼어요", mood: "watch" })
+  if (total) {
+    const d = new Date(now)
+    const left = total - used
+    const daysLeft = daysIn(d.getFullYear(), d.getMonth()) - d.getDate() + 1
+    if (left < 0) out.push({ text: "이번 달 예산을 " + won(-left) + "원 넘었어요", mood: "glare" })
+    else {
+      out.push({ text: "이번 달 예산 " + won(left) + "원 남았어요", mood: "pleased" })
+      out.push({ text: "하루 " + won(Math.floor(left / daysLeft / 100) * 100) + "원씩 쓰면 딱 맞아요", mood: "watch" })
+    }
+  }
+  const soon = recurring(data, now).filter((f) => f.next > now && f.next - now < 3 * DAY)[0]
+  if (soon) out.push({ text: (dayKey(soon.next) === dayKey(now + DAY) ? "내일 " : "곧 ") + cut(soon.m, 10) + " " + won(soon.amt) + "원이 나가요", mood: "watch" })
+  const ws = weekStart(now)
+  const thisW = spendBetween(data, ws, now + 1), lastW = spendBetween(data, ws - 7 * DAY, ws - 7 * DAY + (now - ws) + 1)
+  if (lastW > 0 && thisW !== lastW) out.push({ text: "지난주 이맘때보다 " + won(Math.abs(thisW - lastW)) + "원 " + (thisW < lastW ? "덜" : "더") + " 썼어요", mood: thisW < lastW ? "pleased" : "watch" })
+  let free = 0
+  const d0 = new Date(now)
+  for (let day = 1; day < d0.getDate(); day++) if (!spendOnDay(data, ym + "-" + pad2(day)).length) free++
+  if (free && data.tx.some((t) => t.ts < new Date(d0.getFullYear(), d0.getMonth(), 1).getTime() || monthKey(t.ts) === ym)) out.push({ text: "이번 달 돈 안 쓴 날이 " + free + "일이에요", mood: "pleased" })
+  return out
 }
 
 // ---------- 저장소 ----------
 const Store = {
-  fm: null, dir: "", path: "", bak: "", inbox: "", file: "",
+  fm: null, dir: "", path: "", bak: "", inbox: "", file: "", snapDir: "", cloud: false,
   init() {
     if (this.fm) return
     const file = (typeof module !== "undefined" && module.filename) || ""
     let fm = null
-    if (/Mobile Documents/i.test(file)) { try { fm = FileManager.iCloud() } catch (e) { fm = null } }
+    if (/Mobile Documents/i.test(file)) { try { fm = FileManager.iCloud(); this.cloud = true } catch (e) { fm = null } }
     if (!fm) fm = FileManager.local()
     const base = file ? file.replace(/\/[^\/]*$/, "") : fm.documentsDirectory()
     this.fm = fm
@@ -260,6 +473,7 @@ const Store = {
     this.path = fm.joinPath(this.dir, "data.json")
     this.bak = fm.joinPath(this.dir, "data.backup.json")
     this.inbox = fm.joinPath(this.dir, "inbox.txt")
+    this.snapDir = fm.joinPath(this.dir, "backup")
   },
   async readText(p) {
     const fm = this.fm
@@ -301,11 +515,38 @@ const Store = {
     if (!fm.fileExists(this.dir)) fm.createDirectory(this.dir, true)
     try {
       if (fm.fileExists(this.path)) {
-        const stale = !fm.fileExists(this.bak) || Date.now() - fm.modificationDate(this.bak).getTime() > 86400000
+        const stale = !fm.fileExists(this.bak) || Date.now() - fm.modificationDate(this.bak).getTime() > DAY
         if (stale) { if (fm.fileExists(this.bak)) fm.remove(this.bak); fm.copy(this.path, this.bak) }
       }
     } catch (e) {}
+    this.snapshot(data)
     fm.writeString(this.path, JSON.stringify(data))
+  },
+  // 하루에 한 번, 그날 처음 저장할 때의 상태를 날짜 이름으로 남겨 둡니다 (최근 14일).
+  snapshot(data) {
+    const fm = this.fm
+    try {
+      const today = dayKey(Date.now())
+      if (!fm.fileExists(this.snapDir)) fm.createDirectory(this.snapDir, true)
+      const p = fm.joinPath(this.snapDir, today + ".json")
+      if (!fm.fileExists(p)) {
+        fm.writeString(p, JSON.stringify(data))
+        const old = this.snaps().slice(14)
+        for (const d of old) fm.remove(fm.joinPath(this.snapDir, d + ".json"))
+        // 스크립트가 아이폰에만 있을 때는 iCloud Drive 에도 한 부 복사해 둡니다.
+        let where = this.cloud ? "iCloud" : "아이폰"
+        if (!this.cloud) {
+          try { const ic = FileManager.iCloud(); ic.writeString(ic.joinPath(ic.documentsDirectory(), "gagyebu-backup.json"), JSON.stringify(data)); where = "iCloud" } catch (e) {}
+        }
+        data.backupAt = Date.now(); data.backupWhere = where
+      }
+    } catch (e) {}
+  },
+  snaps() {
+    try {
+      if (!this.fm.fileExists(this.snapDir)) return []
+      return this.fm.listContents(this.snapDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).map((f) => f.slice(0, 10)).sort().reverse()
+    } catch (e) { return [] }
   },
   stash(raw, ts) {
     this.init()
@@ -321,16 +562,20 @@ const Store = {
 // ---------- 위젯 ----------
 const dyn = (l, d) => Color.dynamic(new Color(l), new Color(d))
 function buildWidget(data, family, now) {
-  const INK = dyn("#191919", "#efefef"), SUB = dyn("#666666", "#9c9c9c"), WARN = dyn("#b25c00", "#ffb65c")
+  const INK = dyn("#100E1E", "#F5F4FA"), SUB = dyn("#5E5B73", "#A9A7BB"), WARN = dyn("#B8127F", "#FF8FD6")
   const w = new ListWidget()
   const today = spendOnDay(data, dayKey(now))
   const total = sumAmt(today)
   const month = sumAmt(spendInMonth(data, monthKey(now)))
-  const unc = uncategorized(data).length
+  const unc = uncategorized(data).filter((t) => !t.biz).length
+  const bud = data.budget.total || 0
+  const mood = bud && month > bud ? "glare" : !today.length ? "rest" : unc ? "watch" : "pleased"
   try { w.url = URLScheme.forRunningScript() } catch (e) {}
   w.refreshAfterDate = new Date(now + 5 * MIN)
 
   const text = (parent, s, font, color, limit) => { const t = parent.addText(String(s)); t.font = font; if (color) t.textColor = color; t.lineLimit = limit || 1; return t }
+  const foot = unc ? "미분류 " + unc + "건 · 눌러서 분류" : bud ? (month > bud ? "예산 " + won(month - bud) + "원 넘음" : "남은 예산 " + won(bud - month) + "원") : "이번 달 " + won(month) + "원"
+  const footColor = unc || (bud && month > bud) ? WARN : SUB
 
   if (family === "accessoryInline") { text(w, "오늘 " + won(total) + "원", Font.systemFont(12)); return w }
   if (family === "accessoryCircular") {
@@ -341,37 +586,52 @@ function buildWidget(data, family, now) {
     return w
   }
   if (family === "accessoryRectangular") {
-    text(w, "오늘 지출", Font.systemFont(11))
+    text(w, "오늘 쓴 돈", Font.systemFont(11))
     const t = text(w, won(total) + "원", Font.boldSystemFont(17)); t.minimumScaleFactor = 0.6
-    text(w, today.length + "건" + (unc ? " · 미분류 " + unc + "건" : ""), Font.systemFont(11))
+    text(w, foot, Font.systemFont(11))
     return w
   }
 
-  w.backgroundColor = dyn("#ffffff", "#191919")
-  const row = (parent, t, size, nameLen, withTime) => {
-    const r = parent.addStack(); r.layoutHorizontally(); r.centerAlignContent(); r.spacing = 4
-    if (withTime) text(r, hhmm(t.ts), Font.regularMonospacedSystemFont(size - 2), SUB)
-    text(r, catEmoji(data, t.cat), Font.systemFont(size))
-    text(r, cut(t.m, nameLen), Font.systemFont(size), INK)
+  w.backgroundColor = dyn("#FFFFFF", "#14141C")
+  // 매눈: 위젯은 움직일 수 없어서, 새로 고쳐질 때마다 자리를 조금씩 옮깁니다.
+  const eyesRow = (parent, width, maxDrift) => {
+    const r = parent.addStack(); r.layoutHorizontally(); r.centerAlignContent()
+    const step = Math.floor(now / (5 * MIN)) % 4
+    const drift = [0, 0.5, 1, 0.5][step] * maxDrift
+    if (drift) r.addSpacer(drift)
+    try { const im = r.addImage(Image.fromData(Data.fromBase64String(EYE_PNG[mood]))); im.imageSize = new Size(width, Math.round(width * 56 / 120)) } catch (e) { text(r, "매눈", Font.boldSystemFont(11), SUB) }
     r.addSpacer()
-    text(r, won(t.amt), Font.mediumSystemFont(size), INK)
+    return r
   }
-  const footer = (parent, size) => {
-    if (unc) text(parent, "미분류 " + unc + "건 · 눌러서 분류", Font.semiboldSystemFont(size), WARN)
-    else text(parent, "이번 달 " + won(month) + "원", Font.systemFont(size), SUB)
+  const icon = (parent, t, size) => {
+    const c = catInfo(data, t)
+    const col = COLORS[c.c] || COLORS.gray
+    try {
+      const s = SFSymbol.named(SF[c.i] || "circle.fill"); s.applyFont(Font.systemFont(size))
+      const im = parent.addImage(s.image); im.imageSize = new Size(size + 3, size + 3); im.tintColor = dyn(col[0], col[1])
+    } catch (e) { text(parent, "•", Font.boldSystemFont(size), dyn(col[0], col[1])) }
+  }
+  const row = (parent, t, size, nameLen) => {
+    const r = parent.addStack(); r.layoutHorizontally(); r.centerAlignContent(); r.spacing = 6
+    icon(r, t, size)
+    text(r, cut(t.m, nameLen), Font.semiboldSystemFont(size), INK)
+    r.addSpacer()
+    text(r, won(t.amt), Font.boldSystemFont(size), INK)
   }
   const empty = (parent, size) => text(parent, "아직 쓴 돈이 없어요", Font.systemFont(size), SUB)
+  const head = (parent, big) => {
+    text(parent, "오늘 쓴 돈", Font.semiboldSystemFont(12), SUB)
+    const t = text(parent, won(total) + "원", Font.heavySystemFont(big), INK); t.minimumScaleFactor = 0.5
+  }
 
   if (family === "small") {
-    w.setPadding(14, 14, 12, 14)
-    const h = w.addStack(); h.layoutHorizontally(); h.centerAlignContent()
-    text(h, "오늘 지출", Font.semiboldSystemFont(12), SUB); h.addSpacer(); text(h, today.length + "건", Font.systemFont(11), SUB)
-    const t = text(w, won(total) + "원", Font.boldRoundedSystemFont(24), INK); t.minimumScaleFactor = 0.5
-    w.addSpacer(6)
-    if (!today.length) empty(w, 12)
-    for (const x of today.slice(0, 3)) { row(w, x, 11, 6, false); w.addSpacer(3) }
+    w.setPadding(14, 14, 13, 14)
+    const top = eyesRow(w, 52, 30)
+    text(top, today.length + "건", Font.semiboldSystemFont(11), SUB)
     w.addSpacer()
-    footer(w, 10)
+    head(w, 24)
+    w.addSpacer(5)
+    text(w, foot, Font.semiboldSystemFont(11), footColor)
     return w
   }
 
@@ -379,72 +639,151 @@ function buildWidget(data, family, now) {
     w.setPadding(16, 16, 14, 16)
     const h = w.addStack(); h.layoutHorizontally(); h.bottomAlignContent()
     const l = h.addStack(); l.layoutVertically()
-    text(l, "오늘 지출", Font.semiboldSystemFont(13), SUB)
-    const t = text(l, won(total) + "원", Font.boldRoundedSystemFont(30), INK); t.minimumScaleFactor = 0.5
+    eyesRow(l, 56, 40)
+    l.addSpacer(6)
+    head(l, 30)
     h.addSpacer()
     const r = h.addStack(); r.layoutVertically()
     text(r, "이번 달", Font.systemFont(11), SUB).rightAlignText()
-    text(r, won(month) + "원", Font.semiboldSystemFont(14), INK).rightAlignText()
-    w.addSpacer(10)
+    text(r, won(month) + "원", Font.boldSystemFont(14), INK).rightAlignText()
+    w.addSpacer(12)
     if (!today.length) empty(w, 13)
-    const max = 10
-    for (const x of today.slice(0, max)) { row(w, x, 13, 13, true); w.addSpacer(5) }
+    const max = 8
+    for (const x of today.slice(0, max)) { row(w, x, 13, 14); w.addSpacer(7) }
     if (today.length > max) text(w, "외 " + (today.length - max) + "건", Font.systemFont(11), SUB)
     w.addSpacer()
-    footer(w, 11)
+    text(w, foot, Font.semiboldSystemFont(11), footColor)
     return w
   }
 
   // medium
-  w.setPadding(14, 16, 14, 16)
+  w.setPadding(14, 16, 13, 16)
   const main = w.addStack(); main.layoutHorizontally(); main.spacing = 14
-  const l = main.addStack(); l.layoutVertically(); l.size = new Size(112, 0)
-  text(l, "오늘 지출", Font.semiboldSystemFont(12), SUB)
-  const t = text(l, won(total) + "원", Font.boldRoundedSystemFont(22), INK); t.minimumScaleFactor = 0.5
-  text(l, today.length + "건", Font.systemFont(11), SUB)
+  const l = main.addStack(); l.layoutVertically(); l.size = new Size(124, 0)
+  eyesRow(l, 50, 24)
   l.addSpacer()
-  footer(l, 10)
+  head(l, 22)
+  l.addSpacer(5)
+  text(l, foot, Font.semiboldSystemFont(10), footColor)
   const r = main.addStack(); r.layoutVertically()
+  r.addSpacer()
   if (!today.length) empty(r, 12)
-  const max = today.length > 5 ? 4 : 5
-  for (const x of today.slice(0, max)) { row(r, x, 12, 9, false); r.addSpacer(4) }
+  const max = today.length > 4 ? 3 : 4
+  for (const x of today.slice(0, max)) { row(r, x, 12, 9); r.addSpacer(8) }
   if (today.length > max) text(r, "외 " + (today.length - max) + "건", Font.systemFont(10), SUB)
   r.addSpacer()
   return w
 }
 
-// ---------- 알림(미분류 물어보기) ----------
+// ---------- 알림 ----------
 const runURL = () => { try { return URLScheme.forRunningScript() } catch (e) { return "scriptable:///run/" + encodeURIComponent(Script.name()) } }
 const withQuery = (base, q) => base + (base.includes("?") ? "&" : "?") + Object.keys(q).map((k) => k + "=" + encodeURIComponent(q[k])).join("&")
-async function askCategory(data, t) {
+// 결제 한 건을 알림으로 알려 줍니다. 가계부 화면이 바로 열리면 그 전에 지워지도록 몇 초 뒤로 예약합니다.
+async function notifyTx(data, t, now, delaySec) {
   try {
     const base = runURL()
+    const tip = insight(data, t, now)
     const n = new Notification()
     n.identifier = "gagyebu-" + t.id
     n.threadIdentifier = "gagyebu"
-    n.title = "어디에 쓴 돈인가요?"
-    n.body = t.m + " " + won(t.amt) + "원 · 길게 눌러 고르기"
-    n.openURL = withQuery(base, { act: "pick", id: t.id })
-    for (const c of data.cats.slice(0, 9)) n.addAction(c.e + " " + c.n, withQuery(base, { act: "setcat", id: t.id, cat: c.n }))
+    if (needsCat(t)) {
+      n.title = t.biz ? "어떤 돈인가요?" : "어디에 쓴 돈인가요?"
+      n.body = (t.biz ? "[사업] " : "") + t.m + " " + won(t.amt) + "원 · 길게 눌러 고르기"
+      for (const c of catList(data, t).slice(0, 9)) n.addAction(c.n, withQuery(base, { act: "setcat", id: t.id, cat: c.n }))
+    } else {
+      n.title = (t.biz ? "[사업] " : "") + t.m + " " + (t.kind === "in" ? "+" : "") + won(t.amt) + "원"
+      n.body = (t.cat && t.cat !== EXCLUDE ? t.cat + " · " : "") + tip.text
+    }
+    n.openURL = withQuery(base, { act: "sheet", id: t.id })
+    if (delaySec) n.setTriggerDate(new Date(now + delaySec * 1000))
     await n.schedule()
   } catch (e) {}
 }
-async function clearAsk(id) { try { await Notification.removeDelivered(["gagyebu-" + id]) } catch (e) {} }
+async function clearAsk(id) {
+  try { await Notification.removePending(["gagyebu-" + id]) } catch (e) {}
+  try { await Notification.removeDelivered(["gagyebu-" + id]) } catch (e) {}
+}
+// 주간·월간 요약과 고정 지출 미리 알림을 다시 예약합니다. (같은 이름으로 예약하면 이전 것이 바뀝니다)
+async function scheduleReminders(data, now) {
+  const put = async (id, when, title, body) => {
+    const n = new Notification()
+    n.identifier = id; n.threadIdentifier = "gagyebu-info"; n.title = title; n.body = body; n.openURL = runURL()
+    n.setTriggerDate(new Date(when))
+    await n.schedule()
+  }
+  try {
+    const drop = []
+    const d = new Date(now)
+    // 주간: 일요일 저녁 8시
+    if (data.set.weekly) {
+      const ws = weekStart(now)
+      let when = ws + 6 * DAY + 20 * 60 * MIN
+      let a = ws, b = ws - 7 * DAY
+      if (when <= now) { when += 7 * DAY; a = ws + 7 * DAY; b = ws }
+      const cur = spendBetween(data, a, a + 7 * DAY), prev = spendBetween(data, b, b + 7 * DAY)
+      const diff = cur - prev
+      await put("gagyebu-weekly", when, "이번 주 가계부", "이번 주 " + won(cur) + "원 썼어요" + (prev ? " · 지난주보다 " + won(Math.abs(diff)) + "원 " + (diff <= 0 ? "덜" : "더") : ""))
+    } else drop.push("gagyebu-weekly")
+    // 월간: 다음 달 1일 아침 9시
+    if (data.set.monthly) {
+      const ym = monthKey(now)
+      const list = spendInMonth(data, ym)
+      const by = {}
+      for (const t of list) by[t.cat || "미분류"] = (by[t.cat || "미분류"] || 0) + t.amt
+      const top = Object.keys(by).sort((x, y) => by[y] - by[x])[0]
+      const when = new Date(d.getFullYear(), d.getMonth() + 1, 1, 9, 0, 0, 0).getTime()
+      await put("gagyebu-monthly", when, (d.getMonth() + 1) + "월 가계부", "총 " + won(sumAmt(list)) + "원 썼어요" + (top ? " · 가장 많이 쓴 곳은 " + top + " " + won(by[top]) + "원" : ""))
+    } else drop.push("gagyebu-monthly")
+    // 고정 지출: 나가기 전날 아침 9시
+    const fixed = recurring(data, now).slice(0, 8)
+    for (const f of fixed) {
+      const id = "gagyebu-fix-" + f.k
+      const when = f.next - DAY
+      if (data.set.remind && when > now) await put(id, when, "내일 나갈 돈", f.m + " " + won(f.amt) + "원")
+      else drop.push(id)
+    }
+    if (drop.length) await Notification.removePending(drop)
+  } catch (e) {}
+}
 
 // ---------- 화면(가계부) ----------
 function viewState(data, extra) {
+  const now = Date.now()
+  const tips = {}
+  const recent = data.tx.slice().sort((a, b) => b.ts - a.ts).slice(0, 30)
+  for (const t of recent.concat(uncategorized(data).slice(0, 30))) if (!tips[t.id]) tips[t.id] = insight(data, t, now)
   const s = {
-    now: Date.now(), version: VERSION, exclude: EXCLUDE, unknown: UNKNOWN, cats: data.cats, rules: data.rules, log: data.log,
-    tx: data.tx.map((t) => ({ id: t.id, ts: t.ts, amt: t.amt, m: t.m, cat: t.cat || "", src: t.src || "", via: t.via || "", kind: t.kind, cx: t.cx || 0, memo: t.memo || "" })),
+    now, version: VERSION, exclude: EXCLUDE, unknown: UNKNOWN, buy: BUY, colors: COLORS, icons: Object.keys(SF),
+    cats: data.cats, bcats: data.bcats, rules: data.rules, brules: data.brules, accts: data.accts, budget: data.budget,
+    set: data.set, log: data.log, fixed: recurring(data, now), fixedOn: data.fixed.on, tips,
+    lines: { p: maenunLines(data, now, false), b: maenunLines(data, now, true) },
+    snaps: Store.snaps(), backupAt: data.backupAt || 0, backupWhere: data.backupWhere || "",
+    tx: data.tx.map((t) => ({ id: t.id, ts: t.ts, amt: t.amt, m: t.m, cat: t.cat || "", src: t.src || "", acct: t.acct || "", via: t.via || "", kind: t.kind, cx: t.cx || 0, memo: t.memo || "", biz: t.biz ? 1 : 0, items: t.items || [], auto: t.auto ? 1 : 0 })),
   }
   return Object.assign(s, extra || {})
 }
-function toCSV(data) {
+function toCSV(data, what) {
   const q = (s) => '"' + String(s === undefined || s === null ? "" : s).replace(/"/g, '""') + '"'
-  const rows = [["날짜", "시간", "가게", "금액", "카테고리", "결제수단", "종류", "취소", "메모"].join(",")]
+  const acctName = (k) => { const a = data.accts.find((x) => x.k === k); return a ? a.name : k || "" }
+  const sorted = data.tx.slice().sort((a, b) => a.ts - b.ts)
+  if (what === "buy") {
+    const rows = [["날짜", "받는 곳", "품목", "수량", "금액", "개당", "메모"].join(",")]
+    for (const t of sorted) {
+      if (!t.biz || !isOut(t) || t.cat !== BUY) continue
+      const items = t.items && t.items.length ? t.items : [{ n: "", q: 0 }]
+      for (const it of items) {
+        const a = it.a || (items.length === 1 ? t.amt : 0)
+        rows.push([dayKey(t.ts), q(t.m), q(it.n), it.q || "", a || "", a && it.q ? Math.round(a / it.q) : "", q(t.memo)].join(","))
+      }
+    }
+    return rows.join("\n")
+  }
+  const biz = what === "biz"
+  const rows = [["날짜", "시간", "가게", "금액", "카테고리", "계좌", "종류", "취소", "메모"].join(",")]
   const kinds = { pay: "결제", out: "출금", in: "입금" }
-  for (const t of data.tx.slice().sort((a, b) => a.ts - b.ts)) {
-    rows.push([dayKey(t.ts), hhmm(t.ts), q(t.m), t.amt, q(t.cat || "미분류"), q(t.src), kinds[t.kind] || t.kind, t.cx ? "취소" : "", q(t.memo)].join(","))
+  for (const t of sorted) {
+    if (!!t.biz !== biz) continue
+    rows.push([dayKey(t.ts), hhmm(t.ts), q(t.m), t.amt, q(t.cat || (needsCat(t) ? "미분류" : "")), q(acctName(t.acct) || t.src), kinds[t.kind] || t.kind, t.cx ? "취소" : "", q(t.memo)].join(","))
   }
   return rows.join("\n")
 }
@@ -461,32 +800,61 @@ async function selfUpdate() {
   Store.fm.writeString(Store.file, code)
   return v + "로 업데이트했어요. 닫았다가 다시 열어주세요."
 }
+const cleanItems = (list) => (Array.isArray(list) ? list : []).map((it) => ({ n: cut(String(it.n || "").trim(), 30), q: Math.max(0, Math.round(Number(it.q) || 0)), a: Math.max(0, Math.round(Number(it.a) || 0)) }))
+  .filter((it) => it.n).map((it) => (it.a ? it : { n: it.n, q: it.q })).slice(0, 20)
 async function handleUI(data, msg) {
   const find = (id) => data.tx.find((t) => t.id === id)
+  const num = (v) => Math.max(0, Math.round(Number(String(v === undefined || v === null ? "" : v).replace(/[^\d.]/g, "")) || 0))
   switch (msg.type) {
+    case "seen": { await clearAsk(msg.id); return "" }
     case "setcat": {
       const t = find(msg.id); if (!t) return "항목을 찾지 못했어요"
       t.cat = msg.cat || ""; delete t.auto
-      learn(data, t.m, t.cat)
+      if (msg.memo !== undefined) t.memo = String(msg.memo || "").slice(0, 100)
+      if (t.biz && t.cat === BUY && msg.items) t.items = cleanItems(msg.items)
+      learnTx(data, t)
       Store.save(data); await clearAsk(t.id)
-      return t.m + " → " + (t.cat || "미분류")
+      return t.m + " → " + (t.cat === EXCLUDE ? (t.kind === "in" ? "수입 아님" : "지출 아님") : t.cat || "미분류")
+    }
+    case "setitems": {
+      const t = find(msg.id); if (!t) return "항목을 찾지 못했어요"
+      t.items = cleanItems(msg.items)
+      if (msg.memo !== undefined) t.memo = String(msg.memo || "").slice(0, 100)
+      Store.save(data)
+      return t.items.length ? "품목을 적었어요" : "품목을 비웠어요"
+    }
+    case "memo": {
+      const t = find(msg.id); if (!t) return ""
+      t.memo = String(msg.memo || "").slice(0, 100); Store.save(data)
+      return "메모를 남겼어요"
     }
     case "save": {
       const f = msg.tx || {}
-      const amt = Math.round(Number(f.amt) || 0)
+      const amt = num(f.amt)
       if (!(amt > 0)) return "금액을 입력해 주세요"
       let t = f.id ? find(f.id) : null
       const isNew = !t
-      if (isNew) { const ts = Number(f.ts) || Date.now(); t = { id: newId(Date.now()), ts, amt, m: UNKNOWN, cat: "", src: "직접", kind: "pay" }; data.tx.push(t) }
+      if (isNew) { const ts = Number(f.ts) || Date.now(); t = { id: newId(Date.now()), ts, amt, m: UNKNOWN, cat: "", src: "직접", acct: "직접", kind: "pay" }; data.tx.push(t) }
       const before = t.cat
       t.amt = amt
       t.m = cut(String(f.m || "").trim() || UNKNOWN, 30)
+      if (f.kind === "in" || f.kind === "pay") { if (isNew || (t.kind === "in") !== (f.kind === "in")) t.kind = f.kind }
+      if (f.biz) t.biz = 1; else delete t.biz
       t.cat = f.cat || ""
+      if (t.cat && t.cat !== EXCLUDE && !(!t.biz && t.kind === "in") && !catList(data, t).some((c) => c.n === t.cat)) t.cat = ""
+      if (!t.biz && t.kind === "in" && t.cat !== EXCLUDE) t.cat = ""
       if (Number(f.ts)) t.ts = Number(f.ts)
       t.memo = String(f.memo || "").slice(0, 100)
+      if (t.biz && t.cat === BUY && f.items) t.items = cleanItems(f.items)
       delete t.auto
-      if (t.cat && (isNew || t.cat !== before)) learn(data, t.m, t.cat)
-      Store.save(data); if (t.cat) await clearAsk(t.id)
+      if (t.cat && (isNew || t.cat !== before)) learnTx(data, t)
+      if (f.fixed && !t.biz && t.kind !== "in") {
+        const k = norm(t.m)
+        delete data.fixed.on[k]; delete data.fixed.off[k]
+        if (f.fixed === "on") data.fixed.on[k] = 1
+        if (f.fixed === "off") data.fixed.off[k] = 1
+      }
+      Store.save(data); if (!needsCat(t)) await clearAsk(t.id)
       return isNew ? "추가했어요" : "저장했어요"
     }
     case "del": {
@@ -497,28 +865,95 @@ async function handleUI(data, msg) {
     case "uncancel": { const t = find(msg.id); if (t) { delete t.cx; Store.save(data) } return "취소 표시를 풀었어요" }
     case "addcat": {
       const n = String(msg.n || "").trim().slice(0, 8)
+      const list = msg.biz ? data.bcats : data.cats
+      const io = msg.io === "in" ? "in" : "out"
       if (!n || n === EXCLUDE) return "이름을 입력해 주세요"
-      if (data.cats.some((c) => c.n === n)) return "이미 있는 카테고리예요"
-      data.cats.push({ n, e: String(msg.e || "").trim() || "🏷" }); Store.save(data)
+      if (list.some((c) => c.n === n && (!msg.biz || c.io === io))) return "이미 있는 카테고리예요"
+      const c = { n, i: SF[msg.i] ? msg.i : "tag", c: COLORS[msg.c] ? msg.c : "gray" }
+      if (msg.biz) c.io = io
+      list.push(c); Store.save(data)
       return n + " 카테고리를 추가했어요"
     }
     case "delcat": {
-      if (data.cats.length <= 1) return "카테고리는 하나 이상 있어야 해요"
-      data.cats = data.cats.filter((c) => c.n !== msg.n)
-      for (const k of Object.keys(data.rules)) if (data.rules[k] === msg.n) delete data.rules[k]
-      for (const t of data.tx) if (t.cat === msg.n) t.cat = ""
+      const io = msg.io === "in" ? "in" : "out"
+      if (msg.biz) {
+        if (msg.n === BUY) return "매입은 지울 수 없어요"
+        data.bcats = data.bcats.filter((c) => !(c.n === msg.n && c.io === io))
+        for (const k of Object.keys(data.brules)) if (k.indexOf(io + ":") === 0 && data.brules[k] === msg.n) delete data.brules[k]
+        for (const t of data.tx) if (t.biz && t.cat === msg.n && (t.kind === "in" ? "in" : "out") === io) t.cat = ""
+      } else {
+        if (data.cats.length <= 1) return "카테고리는 하나 이상 있어야 해요"
+        data.cats = data.cats.filter((c) => c.n !== msg.n)
+        for (const k of Object.keys(data.rules)) if (data.rules[k] === msg.n) delete data.rules[k]
+        for (const t of data.tx) if (!t.biz && t.cat === msg.n) t.cat = ""
+        delete data.budget.cats[msg.n]
+      }
       Store.save(data)
       return msg.n + " 카테고리를 지웠어요"
     }
-    case "delrule": { delete data.rules[msg.k]; Store.save(data); return "지웠어요" }
+    case "delrule": { if (msg.biz) delete data.brules[msg.k]; else delete data.rules[msg.k]; Store.save(data); return "지웠어요" }
+    case "budget": {
+      data.budget.total = num(msg.total)
+      const cats = {}
+      for (const c of data.cats) { const v = num((msg.cats || {})[c.n]); if (v) cats[c.n] = v }
+      data.budget.cats = cats
+      Store.save(data)
+      return "예산을 저장했어요"
+    }
+    case "setacct": {
+      const a = data.accts.find((x) => x.k === msg.k); if (!a) return ""
+      if (msg.name !== undefined) a.name = cut(String(msg.name).trim() || a.k, 16)
+      if (msg.biz !== undefined && !!msg.biz !== !!a.biz) setAcctBiz(data, a.k, !!msg.biz)
+      Store.save(data)
+      return a.name + " → " + (a.biz ? "사업" : "개인") + " 계좌"
+    }
+    case "addacct": {
+      const k = String(msg.k || "").replace(/\D/g, "")
+      if (k.length !== 4) return "끝 4자리 숫자를 입력해 주세요"
+      let a = data.accts.find((x) => x.k === k)
+      if (!a) { a = { k, name: (msg.biz ? "사업 계좌 " : "계좌 ") + k, biz: false, auto: 1 }; data.accts.push(a) }
+      setAcctBiz(data, k, !!msg.biz)
+      Store.save(data)
+      return a.name + "를 " + (a.biz ? "사업" : "개인") + " 계좌로 등록했어요"
+    }
+    case "delacct": {
+      if (data.tx.some((t) => t.acct === msg.k)) return "내역이 있는 계좌는 지울 수 없어요"
+      data.accts = data.accts.filter((x) => x.k !== msg.k); Store.save(data)
+      return "지웠어요"
+    }
+    case "setopt": {
+      if (["auto", "dark", "light"].includes(msg.theme)) data.set.theme = msg.theme
+      for (const k of ["weekly", "monthly", "remind"]) if (msg[k] !== undefined) data.set[k] = !!msg[k]
+      Store.save(data)
+      if (msg.theme === undefined) await scheduleReminders(data, Date.now())
+      return ""
+    }
     case "copy": { Pasteboard.copy(String(msg.text || "")); return "복사했어요" }
-    case "csv": { Pasteboard.copy(toCSV(data)); return "전체 내역을 복사했어요" }
+    case "csv": { Pasteboard.copy(toCSV(data, msg.what)); return msg.what === "buy" ? "매입 장부를 복사했어요" : (msg.what === "biz" ? "사업" : "개인") + " 내역을 복사했어요" }
+    case "copybackup": { Pasteboard.copy(JSON.stringify(data)); return "백업 내용을 복사했어요" }
+    case "restore": case "restoresnap": {
+      let text = String(msg.text || "")
+      if (msg.type === "restoresnap") {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(msg.date))) return "날짜를 골라주세요"
+        text = (await Store.readText(Store.fm.joinPath(Store.snapDir, msg.date + ".json"))) || ""
+      }
+      let d = null
+      try { d = JSON.parse(text) } catch (e) {}
+      if (!d || !Array.isArray(d.tx)) return "백업 내용이 아니에요"
+      try { Store.fm.writeString(Store.fm.joinPath(Store.dir, "before-restore.json"), JSON.stringify(data)) } catch (e) {}
+      d = migrate(d)
+      for (const k of Object.keys(data)) delete data[k]
+      Object.assign(data, d)
+      Store.save(data)
+      return "되돌렸어요 (내역 " + data.tx.length + "건)"
+    }
     case "update": return await selfUpdate()
     default: return ""
   }
 }
 async function runApp(extra) {
   let data = await Store.load()
+  if (extra && extra.sheet) await clearAsk(extra.sheet)
   const wv = new WebView()
   await wv.loadHTML(UI_HTML.replace("/*__DATA__*/null", () => safeJSON(viewState(data, extra))))
   let open = true
@@ -537,39 +972,7 @@ async function runApp(extra) {
   pump()
   await wv.present(true)
   open = false
-}
-async function runNag(app) {
-  const now = Date.now()
-  const data = await Store.load()
-  const info = nagInfo(data, app, now)
-  const wv = new WebView()
-  await wv.loadHTML(NAG_HTML.replace("/*__DATA__*/null", () => safeJSON(info)))
-  const choice = wv.evaluateJavaScript("window.__pump()", true).catch(() => "closed")
-  const shown = wv.present(true).then(() => "closed")
-  const r = await Promise.race([choice, shown])
-  if (r === "go") {
-    const d = await Store.load()
-    d.bypass[info.id] = Date.now() + 30 * MIN
-    Store.save(d)
-    if (info.scheme) Safari.open(info.scheme)
-  } else if (r === "stop") {
-    const d = await Store.load()
-    const ym = monthKey(Date.now())
-    d.held[ym] = (d.held[ym] || 0) + 1
-    Store.save(d)
-    await shown
-  }
-}
-async function nagBanner(info) {
-  try {
-    const n = new Notification()
-    n.identifier = "gagyebu-nag"
-    n.threadIdentifier = "gagyebu-nag"
-    n.title = "🐷 " + info.line
-    n.body = info.ask + (info.n ? " (이번 달 " + info.sumText + "원)" : "")
-    n.openURL = withQuery(runURL(), { act: "nag", app: info.app })
-    await n.schedule()
-  } catch (e) {}
+  try { await scheduleReminders(await Store.load(), Date.now()) } catch (e) {}
 }
 
 // ---------- 실행 ----------
@@ -598,22 +1001,18 @@ async function main() {
   if (q.act === "setcat" && q.id) {
     const data = await Store.load()
     const toast = await handleUI(data, { type: "setcat", id: q.id, cat: q.cat || "" })
-    return runApp({ toast, tab: "today" })
+    const t = data.tx.find((x) => x.id === q.id)
+    return runApp({ toast, tab: "home", space: t && t.biz ? "b" : "p", sheet: t && t.biz && t.cat === BUY ? t.id : "" })
   }
-  if (q.act === "pick") return runApp({ tab: "today", focus: q.id || "" })
-  if (q.act === "nag" && q.app) return runNag(q.app)
+  if ((q.act === "sheet" || q.act === "pick") && q.id) return runApp({ sheet: q.id })
   if (q.act === "update") { const r = await selfUpdate(); return runApp({ toast: r, tab: "set" }) }
 
-  const cmd = text.match(/^\s*(nagcheck|nagshow|nag)\s+(.+?)\s*$/i)
-  if (cmd) {
-    const mode = cmd[1].toLowerCase()
-    const app = cmd[2]
-    if (mode === "nagshow" && config.runsInApp) return runNag(app)
+  // 단축어 두 번째 동작: 방금 기록한 결제를 화면 아래 시트로 보여 줍니다.
+  if (/^\s*sheet\s*$/i.test(text)) {
     const data = await Store.load()
-    const info = nagInfo(data, app, now)
-    if (info.skip) { Script.setShortcutOutput("SKIP"); return }
-    if (mode !== "nagcheck") await nagBanner(info)
-    Script.setShortcutOutput(mode === "nagcheck" ? "SHOW" : info.line + " " + info.ask)
+    const last = data.tx.filter((t) => now - t.ts < 15 * MIN && now >= t.ts).sort((a, b) => b.ts - a.ts)[0]
+    if (config.runsInApp) return runApp(last ? { sheet: last.id } : {})
+    Script.setShortcutOutput(last ? last.id : "")
     return
   }
 
@@ -622,8 +1021,10 @@ async function main() {
     try { data = await Store.load() } catch (e) { Store.stash(text, now); Script.setShortcutOutput("보관: 나중에 반영"); return }
     const r = ingest(data, text, now)
     Store.save(data)
-    if (r.ask && r.tx) await askCategory(data, r.tx)
-    Script.setShortcutOutput(r.msg)
+    if (r.tx && config.runsInApp) { await scheduleReminders(data, now); return runApp({ sheet: r.tx.id }) }
+    if (r.tx) await notifyTx(data, r.tx, now, 6)
+    await scheduleReminders(data, now)
+    Script.setShortcutOutput((r.tx ? "SHEET " : "") + r.msg)
     return
   }
 
@@ -634,9 +1035,9 @@ async function main() {
   Script.setShortcutOutput("오늘 지출 " + won(sumAmt(today)) + "원 (" + today.length + "건)")
 }
 
-// @@RUN@@ (빌드할 때 이 줄 위에 화면 HTML이 들어갑니다)
+// @@RUN@@ (빌드할 때 이 줄 위에 화면 HTML 과 그림이 들어갑니다)
 if (typeof __GAGYEBU_TEST__ !== "undefined") {
-  module.exports = { parseNotice, ingest, categorize, learn, nagInfo, buildWidget, defaultData, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, EXCLUDE, UNKNOWN }
+  module.exports = { parseNotice, ingest, categorize, categorizeBiz, learn, learnTx, recurring, insight, maenunLines, setAcctBiz, scheduleReminders, notifyTx, buildWidget, defaultData, migrate, viewState, handleUI, toCSV, main, Store, norm, won, dayKey, monthKey, isSpend, isOut, isIn, needsCat, uncategorized, EXCLUDE, UNKNOWN, BUY }
 } else {
   try { await main() } catch (e) {
     try { Script.setShortcutOutput("오류: " + (e && e.message ? e.message : e)) } catch (e2) {}
