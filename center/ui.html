@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>재고 관제센터</title>
+<style>
+/*__CSS__*/
+/* ---------- 재고 관제센터에만 있는 것 (나머지는 가계부와 같은 모양) ---------- */
+:root{--num:var(--kr)}
+[data-theme=dark]{--cp:#8B7CFF;--ib:#10A3C6;--wh:#C98F24}
+#dock button.on{background:var(--btn);color:var(--btnink)}
+.grab{background:var(--line2)}
+.rank>i{background:var(--raise);color:var(--ink);font-size:15px}
+.n,.ra,.tile>b,.tiles b{font-variant-numeric:tabular-nums}
+.ra{font-size:15px;font-weight:800}.ra .w{font-size:12px}
+.tiles b{font-size:15px}
+.top{align-items:flex-start;margin-top:calc(14px + env(safe-area-inset-top))}
+.hd b{display:block;font-size:22px;font-weight:800;letter-spacing:-.03em;line-height:1.25}
+.hd span{display:flex;align-items:center;gap:6px;margin-top:3px;font-size:13px;font-weight:600;color:var(--sub)}
+.hd span i{width:7px;height:7px;border-radius:50%;background:var(--good);flex:none}.hd span i.old{background:var(--warn)}
+.sum{display:block;width:calc(100% - 24px);text-align:left;margin-top:14px;color:var(--ink);font-family:var(--kr)}
+.sum .r1{display:flex;align-items:center;gap:12px}
+.sum .tx{flex:1;min-width:0}
+.sum .l{font-size:13px;font-weight:700;color:var(--sub)}
+.sum .v{font-size:40px;font-weight:800;letter-spacing:-.03em;line-height:1.15;margin-top:2px;white-space:nowrap}
+.sum .v small{font-size:20px;font-weight:800;margin-left:2px}
+.sum .a{font-size:13.5px;font-weight:700;margin-top:6px;color:var(--c);line-height:1.45}
+.sum3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.sum3 span{display:block;font-size:12px;font-weight:700;color:var(--sub)}
+.sum3 b{display:block;font-size:16px;font-weight:800;margin-top:3px;white-space:nowrap}
+[data-theme=light]{--cp:#6B57E8;--ib:#0FA3C7;--wh:#D99A00}
+.tools{display:flex;gap:8px;flex:none}
+.ttl{font-size:24px;font-weight:800;letter-spacing:-.03em;line-height:48px}
+.sec h2{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sec>span{flex:none}
+.tiles b .w{display:inline;font-size:.8em;color:inherit;margin-top:0}
+.tiles.four{grid-template-columns:repeat(4,minmax(0,1fr));padding:16px 12px 0}
+.tiles.four div{padding:14px 4px 13px;text-align:center}
+.tiles.four b{font-size:22px;margin-top:0;color:var(--c)}
+.tiles.four span{margin-top:6px}
+.tiles.four .z b{color:var(--dim)}
+.s-crit{--c:var(--warn)}.s-ser{--c:var(--gold)}.s-warn{--c:var(--accent)}.s-move{--c:var(--good)}.s-surge{--c:var(--lime)}.s-stop,.s-ok{--c:var(--sub)}
+.chip.sc{background:color-mix(in srgb,var(--c) 18%,transparent)}
+.ra.fig{font-size:17px;font-weight:800;color:var(--c);text-align:right}
+.ra.fig small{display:block;font-family:var(--kr);font-size:11px;font-weight:700;color:var(--sub);margin-top:2px}
+.s-ok .ra.fig{color:var(--ink)}
+.row.idle{opacity:.5}
+.bar.mix{display:flex;gap:2px;background:none}
+.bar.mix i{min-width:3px}
+.bar.mix.empty{background:var(--track)}
+.lg3{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:16px;font-size:12px;font-weight:700;color:var(--sub)}
+.lg3 span{display:flex;align-items:center;gap:6px}
+.lg3 i{width:9px;height:9px;border-radius:3px;display:block}
+.lg3 i.m{width:3px;height:12px;border-radius:2px;background:var(--ink)}
+.fps{display:flex;gap:8px;padding:14px 20px 0;overflow-x:auto;scrollbar-width:none}.fps::-webkit-scrollbar{display:none}
+.fp{flex:none;height:40px;padding:0 15px;border-radius:20px;background:var(--raise);color:var(--sub);font-size:13px;font-weight:700;white-space:nowrap}
+.fp b{font-family:var(--num);font-size:12px;margin-left:6px;font-weight:700}
+.fp.on{background:var(--btn);color:var(--btnink);font-weight:800}
+.qty{display:flex;gap:10px}.qty u{text-decoration:none;display:inline-flex;align-items:center;gap:4px}.qty u:before{content:"";width:6px;height:6px;border-radius:2px;background:var(--k)}
+.prod .p3 .bar.run{position:relative;overflow:visible;background:var(--track)}
+.prod .p3 .bar.run>span{display:flex;gap:2px;height:10px;border-radius:5px;overflow:hidden}
+.prod .p3 .bar.run>u{position:absolute;top:-4px;bottom:-4px;width:3px;margin-left:-1.5px;border-radius:2px;background:var(--ink)}
+.bigm{margin-top:10px;font-family:var(--num);font-size:28px;font-weight:800;letter-spacing:-.03em}.bigm .w{font-size:15px}
+.kv{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:42px;font-size:14px;border-top:1px solid var(--line)}
+.kv:first-child{border-top:0}
+.kv>span{color:var(--sub);font-weight:700;display:flex;align-items:center;gap:8px}.kv>span i{width:9px;height:9px;border-radius:3px;display:block}
+.kv b{font-family:var(--num);font-size:15px;font-weight:800;white-space:nowrap}.kv b .w{font-size:12px}
+.blk{margin-top:18px;padding:16px;border-radius:22px;background:var(--raise2)}
+.blk h3{margin:0 0 6px;font-size:13px;font-weight:800;color:var(--sub)}
+.blk p{margin:10px 0 0;font-size:13px;line-height:1.55;color:var(--sub)}.blk p b{color:var(--ink)}
+.t3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px}
+.t3 div{padding:13px 12px;border-radius:18px;background:var(--raise2);min-width:0}
+.t3 div>span{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--sub);white-space:nowrap}.t3 div>span i{width:8px;height:8px;border-radius:3px;display:block}
+.t3 b{display:block;margin-top:6px;font-family:var(--num);font-size:22px;font-weight:800;letter-spacing:-.02em}
+.ed{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:54px}
+.ed label{font-size:14px;font-weight:700;color:var(--sub)}
+.ed .f{display:flex;align-items:center;gap:6px}
+.ed .fld{width:104px}#sheet .ed .fld{background-color:var(--track)}
+.ed .stp{width:46px;height:46px;border-radius:14px;background:var(--track);color:var(--ink);font-size:20px;font-weight:800;flex:none}
+.ed .u{width:16px;font-size:13px;font-weight:700;color:var(--sub)}
+#load{position:fixed;inset:0;z-index:26;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:30px;text-align:center;background:radial-gradient(70% 34% at 50% 40%,rgba(139,124,255,.36),rgba(5,5,11,0) 75%),rgba(5,5,11,.94);color:#F5F5FA}
+#app.loading #load{display:flex}
+#load b{font-size:19px;font-weight:800;margin-top:8px}
+#load span{font-size:14px;line-height:1.6;color:#A9A9C2}
+#load em{font-style:normal;font-size:13px;line-height:1.6;color:#FFD98A;display:none}
+#load.slow em{display:block}
+.empty.pad{padding-top:60px}
+</style>
+</head>
+<body>
+<div id="app">
+<main id="view"></main>
+<nav id="dock" aria-label="탭"></nav>
+<div id="dim" data-act="close"></div>
+<div id="sheet" role="dialog" aria-label="자세히"></div>
+<div id="load" role="status"></div>
+<div id="toast" role="status"></div>
+</div>
+<script>
+var BOOT = /*__DATA__*/null;
+/*__MAENUN__*/
+
+// ---------- 앱 본체와 주고받기 ----------
+// 화면이 뜨는 동안(띄운 직후)에 앱과 말을 주고받으면 화면이 까맣게 남는 일이 있습니다 (아이폰에서 확인).
+// 그래서 보낼 말은 모아 두었다가, 화면이 자리 잡은 뒤(처음 2.5초, 다시 보이게 된 뒤 1.5초)에 하나씩 보냅니다.
+window.__q = []; window.__waiting = false;
+var holdUntil = Date.now() + 2500, flushT = 0, CB = {}, seq = 0;
+function flush(){
+  if (!window.__waiting || !window.__q.length) return;
+  var wait = holdUntil - Date.now();
+  if (wait > 0) { clearTimeout(flushT); flushT = setTimeout(flush, wait + 30); return; }
+  if (typeof completion !== "function") return;
+  window.__waiting = false; completion(window.__q.shift());
+}
+window.__pump = function(){ window.__waiting = true; flush(); };
+function send(msg, cb){ msg.id = ++seq; if (cb) CB[msg.id] = cb; window.__q.push(JSON.stringify(msg)); flush(); }
+window.__reply = function(r){ var cb = CB[r.id]; delete CB[r.id]; if (cb) cb(r); return 1; };
+var rafN = 0, rafEnd = Date.now() + 30000, helloed = false, helloT = 0;
+(function tick(){ rafN++; if (Date.now() < rafEnd && window.requestAnimationFrame) requestAnimationFrame(tick); })();
+function helloSoon(){
+  if (helloed) return;
+  clearTimeout(helloT);
+  helloT = setTimeout(function(){
+    if (helloed || document.hidden) return;
+    if (Date.now() < holdUntil) { helloSoon(); return; }
+    helloed = true;
+    send({ type: "hello", vis: document.visibilityState || "?", w: window.innerWidth || 0, h: window.innerHeight || 0, raf: rafN });
+  }, Math.max(100, holdUntil - Date.now() + 60));
+}
+document.addEventListener("visibilitychange", function(){ if (document.hidden) return; holdUntil = Math.max(holdUntil, Date.now() + 1500); helloSoon(); flush(); });
+helloSoon();
+
+// ---------- 도구 ----------
+var $ = function(id){ return document.getElementById(id); };
+var esc = function(s){ return String(s === undefined || s === null ? "" : s).replace(/[&<>"']/g, function(c){ return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+var won = function(n){ return Math.round(Number(n) || 0).toLocaleString("en-US"); };
+var U = function(n, unit){ return won(n) + '<span class="w">' + unit + "</span>"; };
+var man = function(v){ v = Number(v) || 0; return Math.abs(v) >= 1e8 ? (Math.round(v / 1e7) / 10) + "억" : Math.abs(v) >= 1e4 ? won(v / 1e4) + "만" : won(v); };
+var f1 = function(n){ return (Math.round(n * 10) / 10).toFixed(n >= 10 ? 0 : 1).replace(/\.0$/, ""); };
+var days = function(d, plus){ if (d === null || d === undefined) return "–"; if (!isFinite(d)) return "넉넉"; if (plus && d >= plus) return plus + "일+"; return Math.floor(d) + "일"; };
+var isDark = function(){ return document.documentElement.dataset.theme === "dark"; };
+var eyes = function(mood, w, cls){ return maenunSVG(mood, w, isDark() ? "" : "#100E1E", cls); };
+var P = function(d){ return '<path d="' + d + '"></path>'; };
+var svg = function(paths, color, size, sw){ return '<svg aria-hidden="true" width="' + (size || 22) + '" height="' + (size || 22) + '" viewBox="0 0 24 24" fill="none" stroke="' + (color || "currentColor") + '" stroke-width="' + (sw || 1.8) + '" stroke-linecap="round" stroke-linejoin="round" style="flex:none">' + paths + "</svg>"; };
+var IC = {
+  sync: P("M20 11a8 8 0 0 0-14.5-4.5L4 8") + P("M4 4v4h4") + P("M4 13a8 8 0 0 0 14.5 4.5L20 16") + P("M20 20v-4h-4"),
+  moon: P("M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"),
+  sun: '<circle cx="12" cy="12" r="4"></circle>' + P("M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"),
+  home: P("M4 11l8-7 8 7") + P("M6 10v9h12v-9") + P("M10 19v-5h4v5"),
+  list: P("M4 6h.01M4 12h.01M4 18h.01M9 6h11M9 12h11M9 18h11"),
+  chart: P("M5 19V10M12 19V5M19 19v-6"),
+  crit: P("M4 8l8-4 8 4v8l-8 4-8-4z") + P("M9.5 10l5 5M14.5 10l-5 5"),
+  ser: '<circle cx="12" cy="12" r="8.5"></circle>' + P("M12 7.5V12l3 2"),
+  warn: P("M4 5h2l2.2 10h9.3L20 8H7") + '<circle cx="10" cy="19" r="1.3"></circle><circle cx="17" cy="19" r="1.3"></circle>',
+  move: P("M3 7h11v9H3z") + P("M14 10h4l3 3v3h-7") + '<circle cx="7.5" cy="17.5" r="1.6"></circle><circle cx="17.5" cy="17.5" r="1.6"></circle>',
+  surge: P("M4 16l5-5 4 4 7-8") + P("M15 7h5v5"),
+  stop: P("M9 6v12M15 6v12"),
+  ok: P("M4 8l8-4 8 4v8l-8 4-8-4z") + P("M4 8l8 4 8-4M12 12v8")
+};
+var XP = P("M6 6l12 12M18 6L6 18"), CHEV = P("M9 6l6 6-6 6");
+var toastT = 0;
+function toast(msg){ var t = $("toast"); t.textContent = msg; t.className = "on"; clearTimeout(toastT); toastT = setTimeout(function(){ t.className = ""; }, 2600); }
+
+// ---------- 보여 줄 모양으로 정리 (계산은 앱 본체의 computeView 결과를 그대로 씁니다) ----------
+var FLAG = { "품절": "crit", "품절임박": "ser", "발주필요": "warn", "입고필요": "move", "급증": "surge", "판매중지": "stop" };
+var FNAME = { crit: "품절", ser: "품절 임박", warn: "발주 필요", move: "입고 필요", surge: "판매 급증", stop: "판매 중지", ok: "넉넉" };
+var RANK = { crit: 0, ser: 1, warn: 2, move: 3, surge: 4, stop: 5, ok: 9 };
+var M = null, S = { tab: "home", f: "all", open: {}, sheet: null };
+function derive(B){
+  var rows = (B.rows || []).map(function(r){
+    var x = Object.assign({}, r), raw = r.raw || {}, f = r.flags || [], has = function(k){ return f.indexOf(k) >= 0; };
+    x.d7 = r.q7 / 7; x.d30 = r.q30 / 30;
+    x.sell = r.q30 > 0 || r.q7 > 0;
+    x.active = !!r.found && (r.total > 0 || x.sell);
+    // 쿠팡 재고로 버티는 날(윙의 DOC), 입고중까지, 창고까지 합친 날
+    x.sd = !r.found ? null : r.stock <= 0 ? 0 : r.doc !== null && r.doc !== undefined ? r.doc : r.vel > 0 ? r.stock / r.vel : Infinity;
+    x.cd = r.vel > 0 ? (r.stock + r.inbound) / r.vel : r.stock + r.inbound > 0 ? Infinity : 0;
+    x.td = r.vel > 0 ? r.total / r.vel : r.total > 0 ? Infinity : 0;
+    x.ratio = x.d30 > 0 ? x.d7 / x.d30 : 0;
+    x.price = raw.price || 0;
+    // 재고도 판매도 없는 품절 옵션은 급한 일로 치지 않습니다
+    x.st = has("품절") && (x.sell || r.wh > 0 || r.inbound > 0) ? "crit" : has("품절임박") ? "ser" : has("발주필요") ? "warn" : has("입고필요") ? "move" : has("급증") ? "surge" : has("판매중지") ? "stop" : "ok";
+    return x;
+  });
+  var gmap = {}, groups = [];
+  rows.forEach(function(r){ var g = gmap[r.name]; if (!g) { g = gmap[r.name] = { name: r.name, rows: [], rev30: 0, q30: 0, total: 0, cp: 0, ib: 0, wh: 0, rank: 9, min: Infinity }; groups.push(g); } g.rows.push(r); g.rev30 += r.rev30 || 0; g.q30 += r.q30 || 0; g.total += r.total || 0; g.cp += r.stock; g.ib += r.inbound; g.wh += r.wh; g.rank = Math.min(g.rank, RANK[r.st]); if (r.active && r.sell && r.sd !== null) g.min = Math.min(g.min, r.sd); });
+  groups.forEach(function(g){ g.rows.sort(function(a, b){ return RANK[a.st] - RANK[b.st] || b.q30 - a.q30 || b.total - a.total; }); g.active = g.rows.some(function(r){ return r.active; }); });
+  var alerts = rows.filter(function(r){ return r.st !== "ok" && (r.active || r.st === "stop"); }).sort(function(a, b){ return RANK[a.st] - RANK[b.st] || (a.sd === null ? 999 : a.sd) - (b.sd === null ? 999 : b.sd) || b.q7 - a.q7; });
+  var t = { cp: 0, ib: 0, wh: 0, rev7: 0, rev30: 0, q7: 0, q30: 0, nocost: 0, units: 0 };
+  rows.forEach(function(r){ t.cp += r.stock * r.cost; t.ib += r.inbound * r.cost; t.wh += r.wh * r.cost; t.rev7 += r.rev7 || 0; t.rev30 += r.rev30 || 0; t.q7 += r.q7 || 0; t.q30 += r.q30 || 0; t.units += r.total; if (!r.cost && r.total > 0) t.nocost++; });
+  t.cap = t.cp + t.ib + t.wh;
+  return { rows: rows, groups: groups, alerts: alerts, act: rows.filter(function(r){ return r.active; }), t: t, sum: B.summary || {}, fetchedAt: B.fetchedAt };
+}
+function find(sku){ return M.rows.filter(function(r){ return r.sku === sku; })[0]; }
+function when(){
+  if (!M.fetchedAt) return null;
+  var m = /(\d+)-(\d+)-(\d+) (\d+):(\d+)/.exec(M.fetchedAt), d = m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : null;
+  var min = d ? Math.max(0, Math.round((Date.now() - d.getTime()) / 60000)) : 0;
+  return { md: m ? m[2] + "/" + m[3] : "", hm: m ? m[4] + ":" + m[5] : "", ago: min < 2 ? "방금" : min < 60 ? min + "분 전" : min < 1440 ? Math.floor(min / 60) + "시간 전" : Math.floor(min / 1440) + "일 전", old: min >= 1440 };
+}
+// 숫자를 보고 무엇을 하면 되는지 한 줄로
+function advice(r){
+  if (r.st === "crit") return r.wh > 0 ? "창고 " + won(r.wh) + "개를 쿠팡으로 보내세요" : r.inbound > 0 ? "입고중 " + won(r.inbound) + "개가 도착하길 기다려요" : "재고가 없어요 · 발주하세요";
+  if (r.st === "ser") return r.wh > 0 ? "창고 " + won(r.wh) + "개를 쿠팡으로 보내세요" : r.inbound > 0 ? "입고중 " + won(r.inbound) + "개가 오고 있어요" : "보낼 재고가 없어요 · 발주하세요";
+  if (r.st === "warn") return "다 합쳐 " + days(r.td) + "치 · 지금 발주하세요";
+  if (r.st === "move") return "창고 " + won(r.wh) + "개를 쿠팡으로 보내세요";
+  if (r.st === "surge") return "7일 " + won(r.q7) + "개 판매" + (r.ratio ? " · 평소의 " + f1(r.ratio) + "배" : "");
+  if (r.st === "stop") return "쿠팡에서 판매가 멈춰 있어요";
+  return "";
+}
+function figure(r){
+  if (r.st === "crit") return ["품절", "쿠팡 재고"];
+  if (r.st === "warn") return [days(r.td), "전체 재고"];
+  if (r.st === "surge") return ["×" + f1(r.ratio || 0), "판매 속도"];
+  if (r.st === "stop") return ["중지", ""];
+  return [r.sd === null ? "–" : days(r.sd, 70), "쿠팡 재고"];
+}
+function mood(){ if (!M.fetchedAt) return "rest"; if (M.alerts.some(function(r){ return r.st === "crit" || r.st === "ser"; })) return "glare"; return M.alerts.length ? "watch" : "pleased"; }
+var stChip = function(st, cls){ return '<span class="chip sc' + (cls ? " " + cls : "") + '">' + svg(IC[st] || IC.ok, "var(--c)", cls === "lg" ? 28 : 24, 2.1) + "</span>"; };
+function mixBar(a, b, c){
+  if (a + b + c <= 0) return '<span class="bar mix empty"></span>';
+  return '<span class="bar mix">' + [[a, "cp"], [b, "ib"], [c, "wh"]].filter(function(x){ return x[0] > 0; }).map(function(x){ return '<i style="flex:' + x[0] + ";background:var(--" + x[1] + ')"></i>'; }).join("") + "</span>";
+}
+var LEG = '<div class="lg3"><span><i style="background:var(--cp)"></i>쿠팡 판매가능</span><span><i style="background:var(--ib)"></i>입고중</span><span><i style="background:var(--wh)"></i>내 창고</span></div>';
+var sec = function(title, right){ return '<div class="sec"><h2>' + title + "</h2><span>" + (right || "") + "</span></div>"; };
+
+// ---------- 맨 위 · 떠 있는 카드 ----------
+function topBar(title){
+  var w = when();
+  return '<div class="top">' + (title ? '<div class="ttl">' + title + "</div>" : '<div class="hd"><b>재고 관제센터</b><span>' + (w ? '<i class="' + (w.old ? "old" : "") + '"></i>' + w.md + " " + w.hm + " · " + w.ago : "아직 불러온 적 없어요") + "</span></div>") +
+    '<div class="tools"><button class="rb" aria-label="화이트·다크 바꾸기" data-act="theme">' + svg(isDark() ? IC.sun : IC.moon, "currentColor", 21, 2.1) + '</button><button class="rb on" aria-label="쿠팡 윙에서 불러오기" data-act="refresh">' + svg(IC.sync, "currentColor", 21, 2.3) + "</button></div></div>";
+}
+function summaryCard(){
+  var t = M.t, na = M.alerts.length, a = M.alerts[0];
+  return '<button class="card first sum s-' + (a ? a.st : "move") + '" data-act="' + (na ? "todo" : "tab") + '" data-v="stock"><span class="r1"><span class="tx"><span class="l">확인할 상품</span><span class="v n" style="display:block">' + (na ? na + "<small>개</small>" : "없어요") + '</span></span>' + eyes(mood(), 104, "blink") + '</span><span class="a" style="display:block">' + (a ? esc(a.opt || a.name) + " · " + advice(a) : "재고가 모두 넉넉해요") + "</span>" +
+    '<span class="sum3"><span><span>총 재고</span><b class="n">' + won(t.units) + '개</b></span><span><span>재고에 묶인 돈</span><b class="n">' + man(t.cap) + '원</b></span><span><span>7일 판매</span><b class="n">' + won(t.q7) + "개</b></span></span></button>";
+}
+
+// ---------- 관제 (첫 화면) ----------
+function rowHTML(r, big){
+  var f = figure(r), meta = big ? esc(r.name) + " · " + FNAME[r.st] : '<span class="qty n"><u style="--k:var(--cp)">' + won(r.stock) + '</u><u style="--k:var(--ib)">' + won(r.inbound) + '</u><u style="--k:var(--wh)">' + won(r.wh) + "</u></span>";
+  var sub = big ? advice(r) : "";
+  return '<button class="row s-' + r.st + (r.active || big ? "" : " idle") + '" data-act="sku" data-sku="' + esc(r.sku) + '">' + stChip(r.st) + '<span class="rt"><b>' + esc(r.opt || r.name) + "</b><span>" + meta + "</span>" + (sub ? '<em style="color:var(--c)">' + sub + "</em>" : "") + '</span><span class="ra fig n">' + f[0] + (big && f[1] ? "<small>" + f[1] + "</small>" : !big ? "<small>" + (r.vel > 0 ? "하루 " + f1(r.vel) + "개" : r.found ? "판매 없음" : "못 불러옴") + "</small>" : "") + "</span></button>";
+}
+function coverCard(){
+  var rs = M.act.filter(function(r){ return r.sell && r.sd !== null; }).sort(function(a, b){ return a.sd - b.sd; });
+  var h = '<div class="card first"><div class="ch"><h2>며칠 버틸까</h2><span>쿠팡 재고 기준</span></div>';
+  if (!rs.length) return h + '<div class="note" style="margin-top:12px">판매 기록이 생기면, 쿠팡 재고가 며칠 버티는지 여기에 보여요.</div></div>';
+  rs.slice(0, 5).forEach(function(r){
+    var low = r.sd <= 14, w = Math.max(3, Math.min(100, (isFinite(r.sd) ? r.sd : 70) / 70 * 100));
+    h += '<button class="prod" data-act="sku" data-sku="' + esc(r.sku) + '" style="width:100%;text-align:left"><span class="p1"><b>' + esc(r.opt || r.name) + '</b><span class="ra ' + (low ? "warn" : "") + '">' + days(r.sd, 70) + '</span></span><span class="p2" style="display:block">' + esc(r.name) + " · 하루 " + f1(r.vel) + "개씩 팔려요</span>" +
+      '<span class="p3"><span class="bar"><i style="width:' + w.toFixed(1) + "%;background:" + (low ? "var(--warn)" : "var(--vio)") + '"></i></span></span></button>';
+  });
+  if (rs.length > 5) h += '<button class="more" style="margin-top:8px" data-act="tab" data-v="stock">전체 ' + M.rows.length + "개 재고 보기</button>";
+  return h + "</div>";
+}
+function groupCard(){
+  var gs = M.groups.filter(function(g){ return g.active; }).sort(function(a, b){ return b.total - a.total; });
+  if (!gs.length) return "";
+  var h = '<div class="card"><div class="ch"><h2>상품별 재고</h2><span>모두 <b class="n">' + won(M.t.units) + "</b>개</span></div>";
+  gs.slice(0, 8).forEach(function(g){
+    h += '<button class="prod" data-act="group" data-g="' + esc(g.name) + '" style="width:100%;text-align:left"><span class="p1"><b>' + esc(g.name) + '</b><span class="ra">' + U(g.total, "개") + '</span></span><span class="p2" style="display:block">쿠팡 ' + won(g.cp) + " · 입고중 " + won(g.ib) + " · 창고 " + won(g.wh) + '</span><span class="p3">' + mixBar(g.cp, g.ib, g.wh) + "<em>30일 " + won(g.q30) + "개</em></span></button>";
+  });
+  return h + LEG + "</div>";
+}
+function homeView(){
+  var t = M.t, s = M.sum, na = M.alerts.length, h = topBar();
+  if (!M.fetchedAt) {
+    return h + '<div class="empty pad">' + eyes("rest", 120) + '<span><b style="display:block;font-size:19px;color:var(--ink);margin-bottom:6px">재고를 불러와 주세요</b>처음 한 번만 쿠팡 윙에 로그인하면 돼요.<br>비밀번호는 저장하지 않아요.</span></div><div class="sayrow" style="padding-top:22px"><button class="say act" data-act="refresh">' + svg(IC.sync, "currentColor", 20, 2.4) + "쿠팡 윙에서 불러오기</button></div>";
+  }
+  h += summaryCard();
+  h += '<div class="tiles four">' + [["품절", s.outOfStock, "crit", "품절"], ["품절 임박", s.almostOut, "ser", "품절임박"], ["판매 급증", s.surge, "surge", "급증"], ["발주 필요", s.orderNeeded, "warn", "발주필요"]].map(function(x){ return '<div class="s-' + x[2] + (x[1] ? "" : " z") + '" role="button" data-act="f" data-f="' + x[3] + '"><b>' + (x[1] || 0) + "</b><span>" + x[0] + "</span></div>"; }).join("") + "</div>";
+  h += '<div id="todo"></div>' + sec("지금 할 일", na ? na + "건" : "");
+  if (na) h += '<div class="rows">' + M.alerts.slice(0, 6).map(function(r){ return rowHTML(r, true); }).join("") + (na > 6 ? '<button class="more" data-act="f" data-f="주의">나머지 ' + (na - 6) + "건 더 보기</button>" : "") + "</div>";
+  else h += '<div class="empty" style="padding-top:18px">' + eyes("pleased", 96) + "<span>급한 일이 없어요</span></div>";
+  var dead = M.rows.filter(function(r){ return (r.flags || []).indexOf("품절") >= 0 && r.st !== "crit"; }).length;
+  if (dead) h += '<div class="note" style="padding:8px 20px 0">재고도 판매도 없는 품절 옵션 ' + dead + "개는 ‘재고’ 탭에 모아 뒀어요.</div>";
+  h += coverCard().replace('class="card first"', 'class="card"') + groupCard();
+  if (t.nocost) h += '<div class="note" style="padding:14px 24px 0">원가가 0원인 상품 ' + t.nocost + "개는 묶인 돈 계산에서 빠져 있어요. 상품을 눌러 원가를 넣어 주세요.</div>";
+  return h;
+}
+
+// ---------- 재고 ----------
+var FILTERS = [["all", "전체"], ["주의", "주의"], ["품절", "품절"], ["품절임박", "임박"], ["발주필요", "발주"], ["입고필요", "입고"], ["급증", "급증"]];
+function pass(r, f){ if (f === "all") return true; if (f === "주의") return r.st !== "ok"; return (r.flags || []).indexOf(f) >= 0; }
+function stockView(){
+  var h = topBar("재고") + '<div class="fps">' + FILTERS.map(function(f){ var n = M.rows.filter(function(r){ return pass(r, f[0]); }).length; return '<button class="fp' + (S.f === f[0] ? " on" : "") + '" data-act="f" data-f="' + f[0] + '">' + f[1] + "<b>" + n + "</b></button>"; }).join("") + "</div>";
+  h += '<div style="padding:0 20px">' + LEG + "</div>";
+  var groups = M.groups.slice().sort(function(a, b){ return (b.active ? 1 : 0) - (a.active ? 1 : 0) || a.rank - b.rank || b.total - a.total; }), shown = 0;
+  groups.forEach(function(g){
+    var rs = g.rows.filter(function(r){ return pass(r, S.f); }); if (!rs.length) return; shown++;
+    var live = rs.filter(function(r){ return r.active || S.f !== "all"; }), idle = rs.filter(function(r){ return !r.active && S.f === "all"; }), open = S.open[g.name];
+    h += '<div id="g-' + esc(g.name) + '"></div>' + sec(esc(g.name), "옵션 " + g.rows.length + " · " + won(g.total) + "개") + '<div class="rows">' + live.map(function(r){ return rowHTML(r); }).join("") + (open ? idle.map(function(r){ return rowHTML(r); }).join("") : "") +
+      (idle.length ? '<button class="more" data-act="fold" data-g="' + esc(g.name) + '">' + (open ? "접기" : "재고·판매 없는 옵션 " + idle.length + "개 보기") + "</button>" : "") + "</div>";
+  });
+  if (!shown) h += '<div class="empty pad">' + eyes("rest", 96) + "<span>" + (M.fetchedAt ? "해당하는 상품이 없어요" : "아직 불러온 재고가 없어요") + "</span></div>";
+  return h;
+}
+
+// ---------- 분석 ----------
+function runwayCard(){
+  var rs = M.act.filter(function(r){ return r.vel > 0; }).sort(function(a, b){ return a.td - b.td; });
+  var h = '<div class="card first"><div class="ch"><h2>재고 런웨이</h2><span>창고·입고중 포함</span></div>';
+  if (!rs.length) return h + '<div class="note" style="margin-top:12px">판매 기록이 생기면, 전체 재고가 며칠 버티는지 보여요.</div></div>';
+  var mx = 120, pc = function(d){ return Math.max(0, Math.min(100, d / mx * 100)); };
+  rs.slice(0, 10).forEach(function(r){
+    var a = r.stock / r.vel, b = r.inbound / r.vel, c = r.wh / r.vel, tot = a + b + c, need = tot <= r.lead + 7;
+    h += '<button class="prod" data-act="sku" data-sku="' + esc(r.sku) + '" style="width:100%;text-align:left"><span class="p1"><b>' + esc(r.opt || r.name) + '</b><span class="ra ' + (need ? "warn" : "") + '">' + (tot > mx ? mx + "일+" : Math.floor(tot) + "일") + '</span></span><span class="p2" style="display:block">' + esc(r.name) + (need ? " · 지금 발주해도 늦어요" : "") + "</span>" +
+      '<span class="p3"><span class="bar run"><span style="width:' + pc(tot).toFixed(1) + '%">' + [[a, "cp"], [b, "ib"], [c, "wh"]].filter(function(x){ return x[0] > 0; }).map(function(x){ return '<i style="flex:' + x[0].toFixed(2) + ";background:var(--" + x[1] + ')"></i>'; }).join("") + '</span><u style="left:' + pc(r.lead + 7).toFixed(1) + '%"></u></span></span></button>';
+  });
+  return h + LEG.replace("</div>", '<span><i class="m"></i>발주 기준선 (리드타임+7일)</span></div>') + "</div>";
+}
+function speedCard(){
+  var rs = M.act.filter(function(r){ return r.vel > 0; }).sort(function(a, b){ return b.d7 - a.d7 || b.d30 - a.d30; }).slice(0, 8);
+  var h = '<div class="card"><div class="ch"><h2>판매 속도</h2><span>하루 평균</span></div>';
+  if (!rs.length) return h + '<div class="note" style="margin-top:12px">판매 기록이 생기면 보여요.</div></div>';
+  var mx = Math.max.apply(null, rs.map(function(r){ return Math.max(r.d7, r.d30); })) || 1;
+  rs.forEach(function(r){
+    var up = (r.flags || []).indexOf("급증") >= 0;
+    h += '<button class="prod" data-act="sku" data-sku="' + esc(r.sku) + '" style="width:100%;text-align:left"><span class="p1"><b>' + esc(r.opt || r.name) + '</b><span class="ra ' + (up ? "lime" : "") + '">' + f1(r.d7) + '<span class="w">개</span></span></span><span class="p2" style="display:block">7일 ' + won(r.q7) + "개 · 30일 " + won(r.q30) + "개" + (r.ratio ? " · 평소의 " + f1(r.ratio) + "배" : "") + "</span>" +
+      '<span class="bar"><i style="width:' + Math.max(2, r.d7 / mx * 100).toFixed(1) + "%;background:" + (up ? "var(--lime)" : "var(--vio)") + '"></i></span><span class="bar pv"><i style="width:' + Math.max(2, r.d30 / mx * 100).toFixed(1) + '%"></i></span></button>';
+  });
+  return h + '<div class="lg3"><span><i style="background:var(--vio)"></i>최근 7일</span><span><i style="background:var(--bar)"></i>최근 30일</span><span><i style="background:var(--lime)"></i>급증</span></div></div>';
+}
+function revCard(){
+  var gs = M.groups.filter(function(g){ return g.rev30 > 0; }).sort(function(a, b){ return b.rev30 - a.rev30; }).slice(0, 6);
+  var h = '<div class="card"><div class="ch"><h2>상품별 매출</h2><span>30일 <b class="n">' + man(M.t.rev30) + "</b>원</span></div>";
+  if (!gs.length) return h + '<div class="note" style="margin-top:12px">매출 기록이 생기면 보여요.</div></div>';
+  h += '<div style="margin-top:8px">';
+  gs.forEach(function(g, i){ h += '<button class="rank" data-act="group" data-g="' + esc(g.name) + '"><i>' + (i + 1) + '</i><span class="rt"><b>' + esc(g.name) + "</b><span>30일 " + won(g.q30) + "개 · 전체의 " + Math.round(g.rev30 / (M.t.rev30 || 1) * 100) + '%</span><span class="bar"><i style="width:' + (g.rev30 / gs[0].rev30 * 100).toFixed(1) + '%"></i></span></span><span class="ra">' + man(g.rev30) + '<span class="w">원</span></span></button>'; });
+  return h + "</div></div>";
+}
+function capCard(){
+  var t = M.t, pc = function(v){ return t.cap > 0 ? Math.round(v / t.cap * 100) : 0; };
+  return '<div class="card"><div class="ch"><h2>재고에 묶인 돈</h2><span>원가 기준</span></div><div class="bigm">' + U(t.cap, "원") + '</div><div style="margin-top:14px">' + mixBar(t.cp, t.ib, t.wh).replace('class="bar mix', 'style="height:12px;border-radius:6px" class="bar mix') + '</div><div style="margin-top:10px">' +
+    [["cp", "쿠팡 판매가능", t.cp], ["ib", "입고중", t.ib], ["wh", "내 창고", t.wh]].map(function(x){ return '<div class="kv"><span><i style="background:var(--' + x[0] + ')"></i>' + x[1] + " · " + pc(x[2]) + "%</span><b>" + U(x[2], "원") + "</b></div>"; }).join("") + "</div></div>";
+}
+function statsView(){
+  if (!M.fetchedAt) return topBar("분석") + '<div class="empty pad">' + eyes("rest", 96) + "<span>재고를 불러오면 그래프가 그려져요</span></div>";
+  var t = M.t, pace = t.rev30 > 0 ? (t.rev7 / 7) / (t.rev30 / 30) - 1 : null;
+  var h = topBar("분석") + '<div class="tiles" style="padding-top:14px"><div><span>7일 매출</span><b>' + U(t.rev7, "원") + "</b></div><div><span>7일 판매</span><b>" + U(t.q7, "개") + "</b></div><div><span>30일 평균 대비</span><b class=\"" + (pace !== null && pace >= 0 ? "lime" : "") + '">' + (pace === null ? "–" : (pace >= 0 ? "+" : "−") + Math.abs(Math.round(pace * 100)) + '<span class="w">%</span>') + "</b></div></div>";
+  return h + runwayCard() + speedCard() + revCard() + capCard() + '<div class="note" style="text-align:center;margin-top:18px">화면 버전 ' + esc(BOOT.ver || "") + "</div>";
+}
+
+// ---------- 상품 하나 자세히 ----------
+function skuSheet(r){
+  var h = '<div class="grab"></div><div class="sh s-' + r.st + '">' + stChip(r.st, "lg") + '<span class="rt"><b>' + esc(r.opt || r.name) + "</b><span>" + esc(r.name) + " · " + FNAME[r.st] + '</span></span><button class="x" aria-label="닫기" data-act="close">' + svg(XP, "currentColor", 22, 2.2) + "</button></div>";
+  h += '<div class="t3"><div><span><i style="background:var(--cp)"></i>쿠팡</span><b>' + won(r.stock) + '</b></div><div><span><i style="background:var(--ib)"></i>입고중</span><b>' + won(r.inbound) + '</b></div><div><span><i style="background:var(--wh)"></i>내 창고</span><b id="t-wh">' + won(r.wh) + "</b></div></div>";
+  if (r.vel > 0) {
+    var a = r.stock / r.vel, b = r.inbound / r.vel, c = r.wh / r.vel, tot = a + b + c, mx = Math.max(45, Math.min(180, Math.max(tot, r.lead + 7) * 1.15)), pc = function(d){ return Math.min(100, d / mx * 100); }, say = advice(r);
+    h += '<div class="blk"><h3>며칠 버틸까</h3><div class="prod" style="margin-top:14px"><span class="p3" style="margin-top:0"><span class="bar run"><span style="width:' + pc(tot).toFixed(1) + '%">' + [[a, "cp"], [b, "ib"], [c, "wh"]].filter(function(x){ return x[0] > 0; }).map(function(x){ return '<i style="flex:' + x[0].toFixed(2) + ";background:var(--" + x[1] + ')"></i>'; }).join("") + '</span><u style="left:' + pc(r.lead + 7).toFixed(1) + '%"></u></span></span></div>' +
+      "<p>쿠팡 재고로 <b>" + days(r.sd, 70) + "</b>, 입고중·창고까지 합치면 <b>" + days(tot) + "</b> 버텨요. 세로선은 발주 기준선(" + (r.lead + 7) + "일)이에요." + (say ? "<br><b>→ " + say + "</b>" : "") + "</p></div>";
+  }
+  h += '<div class="blk"><h3>판매</h3><div class="kv"><span>최근 7일</span><b>' + U(r.q7, "개") + " · " + man(r.rev7) + '<span class="w">원</span></b></div><div class="kv"><span>최근 30일</span><b>' + U(r.q30, "개") + " · " + man(r.rev30) + '<span class="w">원</span></b></div><div class="kv"><span>하루 평균</span><b>' + f1(r.vel) + '<span class="w">개</span></b></div>' + (r.price ? '<div class="kv"><span>판매가</span><b>' + U(r.price, "원") + "</b></div>" : "") + "</div>";
+  h += '<div class="blk"><h3>내 기준값 · 바꾸면 바로 저장돼요</h3>' +
+    '<div class="ed"><label for="e-wh">내 창고 재고</label><div class="f"><button class="stp" data-act="step" data-d="-10" aria-label="10개 빼기">−</button><input class="fld num" id="e-wh" inputmode="numeric" value="' + r.wh + '" data-edit="1"><button class="stp" data-act="step" data-d="10" aria-label="10개 더하기">+</button><span class="u">개</span></div></div>' +
+    '<div class="ed"><label for="e-lead">리드타임</label><div class="f"><input class="fld num" id="e-lead" inputmode="numeric" value="' + r.lead + '" data-edit="1"><span class="u">일</span></div></div>' +
+    '<div class="ed"><label for="e-cost">원가</label><div class="f"><input class="fld num" id="e-cost" inputmode="numeric" value="' + r.cost + '" data-edit="1"><span class="u">원</span></div></div></div>';
+  return h + '<div class="note" style="margin-top:12px">SKU ' + esc(r.sku) + "</div>";
+}
+function failSheet(sh){
+  return '<div class="grab"></div><div class="empty" style="padding-top:22px">' + eyes("glare", 96) + '<span><b style="display:block;font-size:19px;color:var(--ink);margin-bottom:6px">불러오지 못했어요</b>' + esc(sh.error || "알 수 없는 오류") + '</span></div><div style="display:flex;gap:8px;margin-top:18px"><button class="b" data-act="close">닫기</button><button class="b p" data-act="refresh">다시 시도</button></div>' +
+    '<div class="note" style="margin-top:14px">계속 안 되면 왼쪽 위 Close로 이 화면을 닫고, 스크립트를 다시 실행해 주세요.</div>';
+}
+
+// ---------- 그리기 ----------
+var TAB = [["home", "관제", IC.home], ["stock", "재고", IC.list], ["stats", "분석", IC.chart]], VIEWS = { home: homeView, stock: stockView, stats: statsView }, lastTab = "";
+function render(){
+  var v = $("view"), top = S.tab === lastTab ? v.scrollTop : 0;
+  v.innerHTML = VIEWS[S.tab]();
+  v.scrollTop = top; lastTab = S.tab;
+  $("dock").style.width = "250px"; $("dock").style.marginLeft = "-125px";
+  $("dock").innerHTML = TAB.map(function(t){ var on = t[0] === S.tab; return '<button data-act="tab" data-v="' + t[0] + '" class="' + (on ? "on" : "") + '"' + (on ? ' aria-current="page"' : ' aria-label="' + t[1] + '"') + ">" + svg(t[2], "currentColor", on ? 20 : 22, on ? 2.4 : 2) + (on ? t[1] : "") + "</button>"; }).join("");
+  renderSheet();
+}
+function renderSheet(){
+  var sh = S.sheet, r = sh && sh.type === "sku" ? find(sh.sku) : null;
+  if (sh && sh.type === "sku" && !r) sh = S.sheet = null;
+  $("dim").className = sh ? "on" : ""; $("sheet").className = sh ? "on" : "";
+  if (sh) $("sheet").innerHTML = sh.type === "sku" ? skuSheet(r) : failSheet(sh);
+}
+function openSheet(sh){ S.sheet = sh; $("sheet").scrollTop = 0; renderSheet(); }
+function closeSheet(){ if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); S.sheet = null; renderSheet(); }
+function apply(data){ if (!data) return; var th = BOOT.theme; BOOT = data; BOOT.theme = th; M = derive(BOOT); render(); }
+var slowT = 0;
+function refresh(){
+  closeSheet();
+  clearTimeout(toastT); $("toast").className = "";
+  $("load").className = ""; $("load").innerHTML = eyes("watch", 120, "blink") + "<b>쿠팡 윙에서 불러오는 중</b><span>로그인 창이 뜨면 로그인해 주세요.<br>다 불러오면 알려 드려요.</span><em>로그인 창이 안 보이면<br>왼쪽 위 Close를 한 번 눌러 주세요.</em>";
+  $("app").classList.add("loading");
+  clearTimeout(slowT); slowT = setTimeout(function(){ $("load").className = "slow"; }, 12000);
+  send({ type: "refresh" }, function(r){
+    clearTimeout(slowT); $("app").classList.remove("loading");
+    if (r.data) apply(r.data);
+    if (r.ok) toast("불러왔어요 · " + (r.count || 0) + "개"); else openSheet({ type: "fail", error: r.error || r.err });
+  });
+}
+function saveEdit(){
+  var sh = S.sheet; if (!sh || sh.type !== "sku") return;
+  var num = function(id){ var el = $(id); return el ? Math.max(0, Math.round(Number(String(el.value).replace(/[^\d.]/g, "")) || 0)) : 0; };
+  send({ type: "set", sku: sh.sku, wh: num("e-wh"), lead: num("e-lead"), cost: num("e-cost") }, function(r){
+    if (r.err || !r.data) { toast("저장하지 못했어요"); return; }
+    var a = document.activeElement, id = a && a.id, typing = a && a.tagName === "INPUT";
+    var th = BOOT.theme; BOOT = r.data; BOOT.theme = th; M = derive(BOOT);
+    if (typing) { var v = $("view"), top = v.scrollTop; v.innerHTML = VIEWS[S.tab](); v.scrollTop = top; var x = find(sh.sku); if (x && $("t-wh")) $("t-wh").textContent = won(x.wh); }   // 고치던 칸은 건드리지 않습니다
+    else render();
+    toast("저장했어요");
+  });
+}
+var ACT = {
+  tab: function(d){ S.tab = d.v; render(); },
+  theme: function(){ var th = isDark() ? "light" : "dark"; document.documentElement.dataset.theme = th; BOOT.theme = th; render(); send({ type: "theme", theme: th }); },
+  refresh: refresh,
+  todo: function(){ var t = $("todo"); if (t) $("view").scrollTo({ top: t.offsetTop - 8, behavior: "smooth" }); },
+  f: function(d){ S.f = d.f; S.tab = "stock"; render(); },
+  fold: function(d){ S.open[d.g] = !S.open[d.g]; render(); },
+  group: function(d){ S.f = "all"; S.tab = "stock"; render(); var t = $("g-" + d.g); if (t) $("view").scrollTop = t.offsetTop - 8; },
+  sku: function(d){ openSheet({ type: "sku", sku: d.sku }); },
+  close: closeSheet,
+  step: function(d){ var el = $("e-wh"); el.value = Math.max(0, (Number(el.value) || 0) + Number(d.d)); saveEdit(); }
+};
+document.addEventListener("click", function(e){
+  var el = e.target.closest ? e.target.closest("[data-act]") : null; if (!el) return;
+  var fn = ACT[el.getAttribute("data-act")]; if (fn) { e.preventDefault(); fn(el.dataset, el); }
+});
+document.addEventListener("change", function(e){ if (e.target && e.target.getAttribute && e.target.getAttribute("data-edit")) saveEdit(); });
+document.addEventListener("focusin", function(e){ if (e.target && e.target.tagName === "INPUT") setTimeout(function(){ try { e.target.select(); } catch (x) {} }, 30); });
+// 자판이 올라오면 아래 창을 그 위로 올립니다
+if (window.visualViewport) { var kb = function(){ var vv = window.visualViewport; document.documentElement.style.setProperty("--kb", Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) + "px"); }; window.visualViewport.addEventListener("resize", kb); window.visualViewport.addEventListener("scroll", kb); }
+
+if (BOOT) {
+  document.documentElement.dataset.theme = BOOT.theme === "dark" || BOOT.theme === "light" ? BOOT.theme : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  BOOT.theme = document.documentElement.dataset.theme;
+  M = derive(BOOT); render();
+  if (BOOT.toast) setTimeout(function(){ toast(BOOT.toast); }, 600);
+  if (BOOT.fail) setTimeout(function(){ openSheet({ type: "fail", error: BOOT.fail }); }, 600);
+}
+</script>
+</body>
+</html>
