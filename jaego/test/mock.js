@@ -41,7 +41,8 @@ function makeEnv(opts) {
     listContents: (p) => fs.readdirSync(p),
   }
   class Alert { addAction() {} async present() { env.alerts.push({ title: this.title, message: this.message }); return 0 } }
-  class Request { constructor(url) { this.url = url } async loadString() { if (opts.request) return opts.request(this.url); throw new Error("no network") } }
+  class Request { constructor(url) { this.url = url } async loadString() { if (opts.request) return opts.request(this.url); throw new Error("no network") }
+    async load() { if (!opts.requestData) throw new Error("no network"); const b = await opts.requestData(this.url); return { toBase64String: () => Buffer.from(b).toString("base64") } } }
   // 가짜 화면: 화면의 말을 기다리는 호출에는 '보여요' 인사를 한 번 돌려주고, 그 뒤로는 답하지 않습니다. 띄우면 잠깐 뒤에 사람이 닫은 것처럼 끝납니다.
   const WebViewClass = opts.WebView || class {
     async loadHTML(html) { this.html = html; this.said = 0; env.webviews.push(this) }
@@ -66,6 +67,7 @@ function makeEnv(opts) {
     Pasteboard: { copy: (s) => { env.pasteboard = s }, paste: () => env.pasteboard },
     console: opts.console || { log() {}, warn() {}, error() {} },
   }
+  if (opts.wingUrl) globals.__JAEGO_WING__ = opts.wingUrl      // 시험에서는 가짜 윙 주소를 씁니다
   return { env, globals }
 }
 

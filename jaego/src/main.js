@@ -1,10 +1,12 @@
 // ===== 재고 관제센터 (JAEGO_SCRIPT_MARK) =====
 // Scriptable 앱에서 돌아가는 스크립트입니다. 재고 데이터는 아이폰 안(스크립트 폴더의 jaego-data)에만 저장됩니다.
-const VERSION = "1.0.0"
+const VERSION = "1.1.0"
 const UPDATE_URL = "https://raw.githubusercontent.com/reim2140-pixel/zombie/claude/sleepy-dirac-3yqk5q/jaego/jaego.js"
 const DATA_DIR = "jaego-data"
 const DAY = 86400000
 const MAX_FILE = 4 * 1024 * 1024
+// 쿠팡 윙 › 로켓그로스 › 재고현황 (시험할 때만 다른 주소로 바꿉니다)
+const WING_URL = typeof __JAEGO_WING__ === "string" ? __JAEGO_WING__ : "https://wing.coupang.com/tenants/rfm-inventory/management/list"
 
 const pad2 = (n) => String(n).padStart(2, "0")
 const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) }
@@ -199,8 +201,132 @@ async function handleUI(msg) {
     case "inboxdone": { Store.inboxDone(String(msg.name || "")); return { ok: 1 } }
     case "refresh": return { inbox: await within(Store.inboxFiles(), 8000) || [] }
     case "update": return { toast: await selfUpdate() }
+    case "wing": return wingStep(String(msg.step || "auto"))
     default: return {}
   }
+}
+
+// ---------- 쿠팡 윙에서 가져오기 ----------
+// 윙 화면을 따로 하나 열어(사람이 직접 로그인), 그 화면에서 윙이 내려 주는 재고현황 엑셀을 받아옵니다.
+// 비밀번호·OTP 는 앱이 읽거나 저장하지 않습니다. 한 번 누를 때 재고현황을 한 번만 받습니다(자동 반복 없음).
+const Wing = { view: null, nav: [], afterClose: false }
+const wingHost = () => (/^https?:\/\/([^\/]+)/.exec(WING_URL) || [])[1] || ""
+const wingPath = () => (/^https?:\/\/[^\/]+(\/[^\/?#]+\/[^\/?#]+\/)/.exec(WING_URL) || [])[1] || "/"     // "/tenants/rfm-inventory/"
+// 윙 화면에 심는 코드 + 부를 함수. wait 이면 결과를 completion 으로 돌려받습니다.
+function wingJS(call, wait) {
+  const boot = WING_JS.replace("__HOST__", () => wingHost()).replace("__PATH__", () => wingPath())
+  if (wait) return boot + "\n;(async function(){ var r = null; try { r = await (" + call + ") } catch (e) { r = { err: String(e && e.message || e) } } completion(JSON.stringify(r)) })();null"
+  return boot + "\n;(function(){ try { return " + call + " } catch (e) { return JSON.stringify({ err: String(e && e.message || e) }) } })()"
+}
+async function wingCall(call, wait, ms) {
+  if (!Wing.view) return null
+  let raw = null
+  try { raw = await within(Promise.resolve().then(() => Wing.view.evaluateJavaScript(wingJS(call, wait), !!wait)), ms || 8000) } catch (e) { trail("윙 화면 읽기 오류: " + errText(e)); return null }
+  if (raw === "timeout" || raw === null || raw === undefined) return null
+  try { return typeof raw === "string" ? JSON.parse(raw) : raw } catch (e) { return null }
+}
+async function wingLoad() {
+  if (!Wing.view) {
+    Wing.view = new WebView()
+    // 윙 화면이 어디로 이동하는지만 적어 둡니다 (파일을 주소로 내려 주는 경우를 알아채려고). 막지는 않습니다.
+    try { Wing.view.shouldAllowRequest = (req) => { try { Wing.nav.push(String(req.url)); if (Wing.nav.length > 80) Wing.nav.shift() } catch (e) {} return true } } catch (e) {}
+  }
+  Wing.nav = []
+  trail("윙을 여는 중")
+  const r = await within(Promise.resolve().then(() => Wing.view.loadURL(WING_URL)), 25000)
+  trail(r === "timeout" ? "윙이 늦게 열림" : "윙 열림")
+  return r !== "timeout"
+}
+const wingState = async () => (await wingCall("__jg.state()", false, 6000)) || {}
+async function wingUntil(test, ms) {
+  let s = {}
+  for (let i = 0, n = Math.ceil(ms / 700); i < n; i++) { s = await wingState(); if (test(s)) return s; await pause(700) }
+  return s
+}
+const wingFileName = () => { const d = new Date(); return "inventory_health_sku_info_" + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds()) + ".xlsx" }
+// 윙 화면이 받아 둔 엑셀을 꺼냅니다. 못 찾으면 null
+async function wingCollect(from) {
+  const urls = Wing.nav.slice(from || 0).filter((u) => /^https?:/i.test(u) && u !== WING_URL).slice(-4)
+  const r = await wingCall("__jg.collect(" + JSON.stringify(urls) + ")", true, 40000)
+  if (r && r.b64) return { name: r.name || wingFileName(), kind: "xlsx", b64: r.b64, from: "wing" }
+  // 다른 사이트(파일 보관 서버)의 주소는 앱이 직접 받아 봅니다
+  for (const u of ((r && r.open) || []).slice(0, 3)) {
+    try {
+      const d = await within(Promise.resolve().then(() => new Request(u).load()), 20000)
+      const b = d && d !== "timeout" && d.toBase64String ? d.toBase64String() : ""
+      if (b.slice(0, 4) === "UEsD") return { name: (/([^\/?#]+\.xlsx)/i.exec(u) || [])[1] || wingFileName(), kind: "xlsx", b64: b, from: "wing" }
+    } catch (e) {}
+  }
+  return null
+}
+// 윙 재고현황 화면에서 '엑셀 다운로드 → 엑셀 다운로드 요청'을 대신 눌러 파일을 받습니다
+async function wingExport() {
+  let s = await wingUntil((x) => x.exp || x.bin || (x.href && !x.on && x.ready === "complete"), 15000)
+  if (!s.href) return { need: "open", why: "윙 화면을 읽지 못했어요" }
+  if (!s.logged) return { need: "login" }
+  if (!s.on) return { need: "open", why: "윙 재고현황 화면이 열리지 않았어요" }
+  const mark = Wing.nav.length
+  if (!s.bin) {
+    if (!s.exp) return { need: "manual" }
+    trail("윙: 엑셀 다운로드 누름")
+    await wingCall('__jg.click("엑셀 다운로드")', false)
+    const got = (x) => x.bin || x.dl || Wing.nav.length > mark
+    s = await wingUntil((x) => x.req || got(x), 6000)
+    if (s.req && !got(s)) {
+      trail("윙: 요청 누름")
+      await wingCall('__jg.click("엑셀 다운로드 요청")', false)
+      s = await wingUntil(got, 30000)          // 윙이 파일을 만드는 동안 기다립니다
+    }
+    if (!got(s)) { trail("윙: 눌러도 파일이 오지 않음"); return { need: "manual" } }
+    if (!s.bin) await pause(1500)
+  }
+  const file = await wingCollect(mark)
+  trail(file ? "윙: 엑셀 받음" : "윙: 엑셀을 받지 못함")
+  return file ? { file } : { need: "manual" }
+}
+// 윙 화면을 사람에게 보여 줍니다 (로그인하거나 직접 누르도록). 닫을 때까지 기다립니다. 띄우지 못했으면 false
+async function wingPresent() {
+  if (!Wing.view && !(await wingLoad())) return false
+  await wingState()            // 재고현황 화면이면 지켜보기 시작 (로그인 화면이면 아무것도 안 함)
+  await pause(400)
+  const t = Date.now()
+  let ok = true
+  try { await Wing.view.present(true) } catch (e) { ok = false; trail("윙 띄우기 오류: " + errText(e)) }
+  return ok && Date.now() - t > 1200
+}
+// 사람이 윙 화면을 닫은 뒤: 받아 둔 파일이 있으면 그것을, 없으면 (로그인됐으니) 한 번 더 알아서 받아 봅니다
+async function wingAfter() {
+  const s = await wingState()
+  if (s.bin || s.dl) { const f = await wingCollect(0); if (f) return { file: f } }
+  if (s.href && (!s.logged || s.pw)) return { need: "login", again: 1 }
+  if (!(await wingLoad())) return { need: "open", why: "윙이 응답하지 않아요" }
+  return wingExport()
+}
+async function wingStep(step) {
+  if (step === "auto") {
+    if (!(await wingLoad())) return { need: "open", why: "윙이 응답하지 않아요. 인터넷 연결을 확인해 주세요." }
+    return wingExport()
+  }
+  if (step === "open") {
+    if (!(await wingPresent())) return { need: "close" }
+    return wingAfter()
+  }
+  if (step === "later") { Wing.afterClose = true; return { later: 1 } }
+  if (step === "diag") {
+    const d = (await wingCall("__jg.diag(" + JSON.stringify(Wing.nav.slice(-12)) + ")", false, 8000)) || { err: "윙 화면을 읽지 못했어요" }
+    d.app = VERSION; d.trail = TRAIL.list.slice(-14).map((x) => x[1])
+    Pasteboard.copy(JSON.stringify(d))
+    return { toast: "진단 내용을 복사했어요. 채팅에 붙여넣어 보내 주세요." }
+  }
+  return {}
+}
+// 재고 화면을 닫은 뒤에 윙을 띄우는 길 (재고 화면 위에 윙을 띄우지 못할 때)
+async function wingStandalone() {
+  try { const a = new Alert(); a.title = "쿠팡 윙을 열게요"; a.message = "로그인한 뒤 재고현황 화면이 보이면 왼쪽 위 Close(닫기)를 눌러 주세요."; a.addAction("확인"); await a.present() } catch (e) {}
+  if (!(await wingPresent())) return { toast: "윙 화면을 띄우지 못했어요" }
+  const r = await wingAfter()
+  if (r.file) return { file: r.file }
+  return { toast: r.need === "login" ? "윙 로그인이 되지 않았어요. 다시 시도해 주세요." : "윙에서 재고를 받지 못했어요. 동기화 › 윙에서 가져오기를 다시 눌러 주세요." }
 }
 
 // ---------- 위젯 (간단히: 지금 손봐야 할 것 몇 건인지) ----------
@@ -243,6 +369,7 @@ function buildWidget(st, family, now) {
 //  · 화면의 말을 기다리는 호출(__pump)은 띄우기 전에 걸어 두고,
 //  · 그 뒤로는 화면이 먼저 말을 걸었을 때만 대답합니다. 화면 쪽도 뜬 직후 얼마 동안은 말을 걸지 않습니다.
 async function runApp(extra) {
+  TRAIL.visible = false; TRAIL.done = false
   trail("재고를 읽는 중")
   const st = await Store.load()
   trail("재고 읽음 · " + st.skus.length + "개")
@@ -283,6 +410,12 @@ async function runApp(extra) {
   open = false
   TRAIL.done = true
   if (!TRAIL.visible && Date.now() - t2 < 1500) { trail("띄우자마자 끝남"); await explain("재고 화면을 띄우지 못했어요") }
+  // 재고 화면을 닫은 뒤에 윙을 열기로 했으면: 윙 → 받은 파일을 들고 재고 화면을 다시 엽니다
+  if (Wing.afterClose) {
+    Wing.afterClose = false
+    const r = await wingStandalone()
+    return runApp({ files: r.file ? [r.file] : [], toast: r.toast || "" })
+  }
 }
 
 // ---------- 실행 ----------
@@ -313,7 +446,7 @@ async function main() {
 
 // @@RUN@@ (빌드할 때 이 줄 위에 화면 HTML 이 들어갑니다)
 if (typeof __JAEGO_TEST__ !== "undefined") {
-  module.exports = { Core, Store, handleUI, buildWidget, selfUpdate, runApp, main, VERSION }
+  module.exports = { Core, Store, Wing, handleUI, wingStep, wingJS, buildWidget, selfUpdate, runApp, main, VERSION, WING_URL }
 } else {
   try { await main() } catch (e) {
     try { trail("오류: " + errText(e)) } catch (e2) {}

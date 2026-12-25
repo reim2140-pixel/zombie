@@ -306,6 +306,8 @@ svg{display:block;flex:none}
 details{margin-top:12px;font-size:13px;color:var(--ink2)}
 details summary{list-style:none;font-weight:700;color:var(--ink3);text-align:center;padding:6px}
 details summary::-webkit-details-marker{display:none}
+.spin{width:46px;height:46px;margin:28px auto 18px;border-radius:50%;border:4px solid var(--well);border-top-color:var(--accent);animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 #toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));z-index:30;transform:translate(-50%,-140px);max-width:88%;padding:12px 18px;border-radius:20px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:600;text-align:center;transition:transform .3s cubic-bezier(.2,.9,.25,1);box-shadow:0 12px 30px -10px rgba(0,0,0,.4)}
 #toast.on{transform:translate(-50%,0)}
 </style>
@@ -434,13 +436,13 @@ function badges(m){
 // ---------- 관제 (첫 화면) ----------
 function topBar(title, sub){
   return '<header class="top"><div class="logo">' + ic("radar", 22) + '</div><div class="brand"><b>' + esc(title) + "</b><span>" + esc(sub) + '</span></div>' +
-    '<button class="ib" data-act="theme" aria-label="화면 모드 바꾸기">' + ic(ST.theme === "dark" ? "sun" : "moon", 20) + '</button><button class="ib pri" data-act="import" aria-label="동기화">' + ic("sync", 20) + "</button></header>";
+    '<button class="ib" data-act="theme" aria-label="화면 모드 바꾸기">' + ic(ST.theme === "dark" ? "sun" : "moon", 20) + '</button><button class="ib pri" data-act="wing" aria-label="쿠팡 윙에서 가져오기">' + ic("sync", 20) + "</button></header>";
 }
 function syncBar(){
   var at = Core.parseStamp(ST.syncTime), h = at ? (NOW - at) / 3600000 : 1e9;
   var cls = h < 18 ? "" : h < 48 ? " warn" : " crit";
   var text = at ? "쿠팡 윙 <b class=\"n\">" + esc(ST.syncTime.slice(5).replace("-", "/")) + "</b> 기준" : "아직 동기화하지 않았어요";
-  return '<button class="sync' + cls + '" data-act="import"><i></i><span>' + text + "</span><em>" + (at ? ago(at) : "") + "</em>" + ic("chev", 16) + "</button>";
+  return '<button class="sync' + cls + '" data-act="wing"><i></i><span>' + text + "</span><em>" + (at ? ago(at) : "") + "</em>" + ic("chev", 16) + "</button>";
 }
 function todoList(){
   var out = [], nm = function(x){ return esc(x.s.name) + (x.s.opt ? "<small>" + esc(x.s.opt) + "</small>" : ""); };
@@ -565,7 +567,8 @@ function settings(){
   var item = function(icon, t, d, act, right){ return '<button class="set" data-act="' + act + '"><span class="ic">' + ic(icon, 18) + '</span><span class="tx"><b>' + t + "</b>" + (d ? "<span>" + d + "</span>" : "") + "</span>" + (right || '<span class="chev">' + ic("chev", 18) + "</span>") + "</button>"; };
   var h = topBar("설정", "버전 " + ((BOOT && BOOT.version) || ""));
   h += '<div class="sec"><b>동기화</b></div><div class="card">' +
-    item("sync", "쿠팡 윙 엑셀·스냅샷 가져오기", ST.syncTime ? "마지막 " + esc(ST.syncTime) + (last && last.source ? " · " + esc(last.source.slice(0, 26)) : "") : "아직 가져온 적 없어요", "import") +
+    item("sync", "쿠팡 윙에서 가져오기", "단추 하나로 윙 재고현황을 읽어와요", "wing") +
+    item("file", "엑셀·스냅샷 파일 가져오기", ST.syncTime ? "마지막 " + esc(ST.syncTime) + (last && last.source ? " · " + esc(last.source.slice(0, 26)) : "") : "아직 가져온 적 없어요", "import") +
     item("out", "스냅샷 내보내기", "지금 상태를 JSON 파일로 저장하고 복사해요", "export") + "</div>";
   h += '<div class="sec"><b>화면</b></div><div class="card"><div class="set"><span class="ic">' + ic(ST.theme === "dark" ? "moon" : "sun", 18) + '</span><span class="tx"><b>화면 모드</b></span><div class="seg"><button class="' + (ST.theme === "light" ? "on" : "") + '" data-act="setv" data-k="theme" data-v="light">화이트</button><button class="' + (ST.theme === "dark" ? "on" : "") + '" data-act="setv" data-k="theme" data-v="dark">다크</button></div></div>' +
     '<label class="set"><span class="ic">' + ic("store", 18) + '</span><span class="tx" style="flex:none"><b>가게 이름</b></span><input id="store" value="' + esc(ST.store) + '" placeholder="적으면 맨 위에 보여요" maxlength="20"></label></div>';
@@ -577,9 +580,9 @@ function settings(){
 
 // ---------- 처음 화면 ----------
 function onboard(){
-  return '<div class="onb"><div class="big">' + ic("radar", 46) + "</div><h1>재고 관제센터</h1><p>쿠팡 윙의 재고현황 엑셀이나<br>스냅샷 파일을 가져오면 바로 시작해요.</p>" +
-    '<div class="btns"><button class="btn" data-act="pickfile">' + ic("file", 20) + '파일 고르기</button><button class="btn ghost" data-act="import">다른 방법 보기</button></div>' +
-    '<p class="hint" style="margin-top:18px">쿠팡 윙 › 로켓그로스 › 재고현황 › 엑셀 다운로드<br>파일 이름: inventory_health_sku_info_….xlsx</p></div>';
+  return '<div class="onb"><div class="big">' + ic("radar", 46) + "</div><h1>재고 관제센터</h1><p>스냅샷 파일로 시작하거나,<br>쿠팡 윙에서 바로 읽어올 수 있어요.</p>" +
+    '<div class="btns"><button class="btn" data-act="pickfile">' + ic("file", 20) + '스냅샷 파일 고르기</button><button class="btn ghost" data-act="wing">' + ic("sync", 20) + '쿠팡 윙에서 가져오기</button><button class="btn ghost" data-act="import">다른 방법 보기</button></div>' +
+    '<p class="hint" style="margin-top:18px">창고 재고·원가가 든 스냅샷(.json)이 있으면 그것부터 고르세요.<br>그 뒤로는 오른쪽 위 ↻ 단추 하나로 쿠팡 재고를 새로 읽어와요.</p></div>';
 }
 
 // ---------- 그리기 ----------
@@ -646,24 +649,53 @@ function whSheet(sh){
 }
 function importSheet(){
   var last = ST.syncs[0];
-  return head("동기화", "쿠팡 재고 가져오기", "쿠팡 윙 › 로켓그로스 재고현황에서 받은 엑셀을 고르세요") +
-    '<div class="btns" style="margin-top:4px"><button class="btn" data-act="pickfile">' + ic("file", 20) + "엑셀·스냅샷 파일 고르기</button></div>" +
+  return head("동기화", "쿠팡 재고 가져오기", "윙에서 바로 읽어오거나, 받아 둔 파일을 고르세요") +
+    '<div class="btns" style="margin-top:4px"><button class="btn" data-act="wing">' + ic("sync", 20) + '쿠팡 윙에서 가져오기</button><button class="btn ghost" data-act="pickfile">' + ic("file", 20) + "엑셀·스냅샷 파일 고르기</button></div>" +
     '<p class="hint">엑셀(.xlsx)은 쿠팡 수치를 새로 반영하고, 그로스로 보낸 만큼 내 창고에서 자동으로 빼요.<br>스냅샷(.json)은 통째로 불러오거나 쿠팡 수치만 반영할 수 있어요.</p>' +
     (last ? '<div class="blk"><h3>마지막 동기화</h3><div class="kv"><span>쿠팡 윙 기준</span><b class="n">' + esc(last.syncTime) + '</b></div><div class="kv"><span>바뀐 상품 · 자동 차감</span><b class="n">' + last.updated + "개 · " + won(last.deducted) + "개</b></div></div>" : "") +
     '<details><summary>파일 고르기가 안 될 때</summary><div class="btns"><button class="btn ghost" data-act="pickalt">다른 방법으로 고르기</button><button class="btn ghost" data-act="paste">복사해 둔 스냅샷 붙여넣기</button></div>' +
     '<p class="hint">파일 앱에서 <b>Scriptable › jaego-data › inbox</b> 폴더에 파일을 넣어 두면<br>앱을 열 때 알아서 찾아 줘요.</p></details>';
 }
+// 쿠팡 윙에서 가져오기: 앱이 윙 화면을 따로 열어 재고현황을 읽어 옵니다. 로그인만 사람이 직접 합니다.
+function wingSheet(sh){
+  var open = '<button class="btn" data-act="wingopen">' + ic("out", 20) + "윙 열기</button>";
+  var diag = '<button class="btn ghost" data-act="wingdiag">진단 복사</button>';
+  var file = '<p class="hint"><button data-act="import" style="text-decoration:underline">받아 둔 파일로 가져오기</button></p>';
+  if (sh.busy) return head("동기화", "쿠팡 윙에서 가져오는 중", "") + '<div class="spin" role="status" aria-label="가져오는 중"></div><p class="hint" id="wingmsg">' + esc(sh.busy) + "<br>1분쯤 걸릴 수 있어요. 이 화면을 닫지 말고 기다려 주세요.</p>";
+  if (sh.need === "login") return head("동기화", "윙 로그인이 필요해요", "") +
+    note("info", "ask", sh.again ? "아직 로그인되지 않았어요" : "윙이 열리면 로그인해 주세요", "재고현황 화면이 보이면 왼쪽 위 <b style=\"display:inline\">Close(닫기)</b>를 누르세요. 그러면 앱이 알아서 읽어와요. 비밀번호는 앱에 저장되지 않아요.") +
+    '<div class="btns">' + open + "</div>" + file;
+  if (sh.need === "manual") return head("동기화", "자동으로 받지 못했어요", "") +
+    note("info", "ask", "한 번만 직접 눌러 주세요", "윙이 열리면 재고현황에서 ‘엑셀 다운로드’ → ‘엑셀 다운로드 요청’을 누른 뒤, 왼쪽 위 <b style=\"display:inline\">Close(닫기)</b>를 눌러 주세요.") +
+    '<div class="btns">' + open + diag + '</div><p class="hint">계속 안 되면 ‘진단 복사’를 눌러 채팅에 붙여넣어 보내 주세요.</p>' + file;
+  if (sh.need === "close") return head("동기화", "윙을 이 화면 위에 띄우지 못했어요", "") +
+    note("info", "ask", "다른 방법으로 열게요", "아래 단추를 누른 뒤 이 화면을 닫으면 윙이 열려요. 로그인하고 윙을 닫으면 재고 화면이 다시 열려요.") +
+    '<div class="btns"><button class="btn" data-act="winglater">닫은 뒤에 윙 열기</button></div>' + file;
+  if (sh.need === "later") return head("동기화", "이제 이 화면을 닫아 주세요", "") +
+    note("good", "check", "준비됐어요", "이 재고 화면을 아래로 쓸어내려 닫으면 윙이 열려요.");
+  return head("동기화", "윙에서 가져오지 못했어요", "") +
+    note("order", "ask", esc(sh.why || "윙 화면을 읽지 못했어요"), "다시 시도하거나, 윙을 열어 화면을 확인해 주세요.") +
+    '<div class="btns"><button class="btn" data-act="wing">다시 시도</button>' + open.replace('class="btn"', 'class="btn ghost"') + diag + "</div>" + file;
+}
+function wingReply(r){
+  if (r.file) { handleFile(r.file); return; }
+  if (r.later) { S.sheet = { type: "wing", need: "later" }; renderSheet(); return; }
+  S.sheet = { type: "wing", need: r.need || "open", why: r.why || r.err || "", again: r.again };
+  renderSheet();
+}
+function wingGo(step, msg){ openSheet({ type: "wing", busy: msg }); send({ type: "wing", step: step }, wingReply); }
 function syncSheet(sh){
   var r = sh.res.report, line = function(a, b){ return a === b ? "" : a + "→" + b; };
-  var h = head("동기화 미리보기", "이렇게 반영할게요", esc(sh.meta.source || "") + (sh.meta.syncTime ? " · " + esc(sh.meta.syncTime) + " 기준" : ""));
+  var h = head(sh.done ? "동기화 완료" : "동기화 미리보기", sh.done ? "재고를 정리했어요" : "이렇게 반영할게요", esc(sh.meta.source || "") + (sh.meta.syncTime ? " · " + esc(sh.meta.syncTime) + " 기준" : ""));
   h += '<div class="sumrow n"><div><b>' + r.updated.length + "</b><span>재고 변동</span></div><div><b>" + r.deducted.length + "</b><span>자동 차감</span></div><div><b>" + r.added.length + "</b><span>새 상품</span></div><div><b>" + r.review.length + "</b><span>확인 필요</span></div></div>";
-  if (r.deducted.length) h += '<div class="blk"><h3>내 창고에서 자동으로 빼는 것</h3>' + r.deducted.map(function(x){ return '<div class="chg"><b>' + esc(x.label) + '</b><span class="n">창고 ' + won(x.from) + "→" + won(x.to) + " <i>(-" + won(x.qty) + ")</i></span></div>"; }).join("") + "</div>";
+  if (r.deducted.length) h += '<div class="blk"><h3>' + (sh.done ? "내 창고에서 자동으로 뺀 것" : "내 창고에서 자동으로 빼는 것") + '</h3>' + r.deducted.map(function(x){ return '<div class="chg"><b>' + esc(x.label) + '</b><span class="n">창고 ' + won(x.from) + "→" + won(x.to) + " <i>(-" + won(x.qty) + ")</i></span></div>"; }).join("") + "</div>";
   if (r.review.length) h += '<div class="blk"><h3>조금 늘어난 것 (자동으로 빼지 않아요)</h3>' + r.review.map(function(x){ return '<div class="chg"><b>' + esc(x.label) + '</b><span class="n">+' + x.qty + "개 · 기록에서 확인</span></div>"; }).join("") + "</div>";
   if (r.added.length) h += '<div class="blk"><h3>새로 추적하는 상품 (원가를 입력해 주세요)</h3>' + r.added.map(function(x){ return '<div class="chg"><b>' + esc(x.label) + '</b><span class="n">쿠팡 ' + won(x.rgStock) + (x.inbound ? " · 입고중 " + won(x.inbound) : "") + "</span></div>"; }).join("") + "</div>";
   var rest = r.updated.filter(function(u){ return u.rg[0] !== u.rg[1] || u.inb[0] !== u.inb[1]; });
   if (rest.length) h += '<div class="blk"><h3>쿠팡 재고 변동</h3>' + rest.slice(0, 30).map(function(u){ return '<div class="chg"><b>' + esc(u.label) + '</b><span class="n">' + [line(u.rg[0], u.rg[1]) && "판매가능 " + line(u.rg[0], u.rg[1]), line(u.inb[0], u.inb[1]) && "입고중 " + line(u.inb[0], u.inb[1])].filter(Boolean).join(" · ") + "</span></div>"; }).join("") + "</div>";
-  if (!r.updated.length && !r.added.length) h += note("good", "check", "재고 수량은 그대로예요", "판매·매출 수치만 새로 반영해요.");
-  h += '<p class="hint n">엑셀 ' + r.total + "줄 중 추적하지 않는 " + r.skipped + "줄(반품 등급·판매 없는 상품)은 건너뛰어요.</p>";
+  if (!r.updated.length && !r.added.length) h += note("good", "check", "재고 수량은 그대로예요", sh.done ? "판매·매출 수치만 새로 반영했어요." : "판매·매출 수치만 새로 반영해요.");
+  h += '<p class="hint n">' + (sh.done ? "윙 재고현황 " : "엑셀 ") + r.total + "줄 중 추적하지 않는 " + r.skipped + "줄(반품 등급·판매 없는 상품)은 " + (sh.done ? "건너뛰었어요" : "건너뛰어요") + ".</p>";
+  if (sh.done) return h + '<div class="btns two"><button class="btn ghost" data-act="syncundo">되돌리기</button><button class="btn" data-act="close">확인</button></div>';
   return h + '<div class="btns two"><button class="btn ghost" data-act="close">취소</button><button class="btn" data-act="syncok">반영하기</button></div>';
 }
 function snapSheet(sh){
@@ -705,7 +737,7 @@ function renderSheet(){
   var sh = S.sheet, el = $("sheet");
   $("app").classList.toggle("sheet", !!sh);
   if (!sh) return;
-  el.innerHTML = sh.type === "sku" ? skuSheet(sh.sku) : sh.type === "wh" ? whSheet(sh) : sh.type === "import" ? importSheet() : sh.type === "sync" ? syncSheet(sh) : sh.type === "snap" ? snapSheet(sh) :
+  el.innerHTML = sh.type === "sku" ? skuSheet(sh.sku) : sh.type === "wh" ? whSheet(sh) : sh.type === "import" ? importSheet() : sh.type === "wing" ? wingSheet(sh) : sh.type === "sync" ? syncSheet(sh) : sh.type === "snap" ? snapSheet(sh) :
     sh.type === "info" ? infoSheet(sh) : sh.type === "add" ? addSheet() : sh.type === "hidden" ? hiddenSheet() : sh.type === "gmenu" ? gmenuSheet(sh) : sh.type === "wipe" ? wipeSheet() : "";
 }
 
@@ -765,10 +797,25 @@ function handleFile(f){
     return;
   }
   if (f.kind !== "xlsx") { toast("엑셀(.xlsx)이나 스냅샷(.json) 파일만 읽을 수 있어요"); return; }
-  toast("엑셀을 읽는 중…");
+  var wing = f.from === "wing";
+  if (!wing) toast("엑셀을 읽는 중…");
   readXlsx(f.buf || b64ToBuf(f.b64)).then(function(grid){
-    previewSync(Core.rowsFromGrid(grid), { source: f.name, syncTime: Core.stampFromName(f.name) || Core.stamp(Date.now()) }, f);
-  }).catch(function(e){ toast(e && e.message ? e.message : "엑셀을 읽지 못했어요"); });
+    var rows = Core.rowsFromGrid(grid), meta = { source: wing ? "쿠팡 윙" : f.name, syncTime: Core.stampFromName(f.name) || Core.stamp(Date.now()) };
+    if (!wing) { previewSync(rows, meta, f); return; }
+    if (!rows.length) {
+      // 표 모양이 달라졌을 때 알아볼 수 있게, 표 머리글(항목 이름)만 같이 보여 줍니다
+      var hd = grid.filter(function(r){ return r && r.filter(function(c){ return String(c || "").trim(); }).length >= 3; })[0] || [];
+      throw new Error("윙에서 받은 표에서 상품을 찾지 못했어요" + (hd.length ? " · 표 머리: " + hd.slice(0, 8).map(function(c){ return String(c || "").trim().slice(0, 8); }).join(" | ") : ""));
+    }
+    // 윙에서 바로 가져온 것은 묻지 않고 반영합니다 (결과를 보여 주고, 되돌릴 수 있습니다)
+    meta.now = Date.now();
+    var res = Core.applySync(ST, rows, meta), prev = ST;
+    ST = res.state; changed();
+    openSheet({ type: "sync", res: res, meta: meta, file: f, done: true, prev: prev });
+  }).catch(function(e){
+    var msg = e && e.message ? e.message : "엑셀을 읽지 못했어요";
+    if (wing) openSheet({ type: "wing", need: "open", why: msg }); else toast(msg);
+  });
 }
 function previewSync(rows, meta, file){
   if (!rows.length) { toast("엑셀에서 상품을 찾지 못했어요"); return; }
@@ -821,10 +868,15 @@ var ACT = {
     closeSheet(); S.tab = "stock"; S.f = "all"; S.cat = ""; S.idle = true; changed(); toast("추가했어요");
   },
   import: function(){ openSheet({ type: "import" }); },
+  wing: function(){ wingGo("auto", "윙 재고현황을 읽고 있어요."); },
+  wingopen: function(){ wingGo("open", "윙을 여는 중이에요. 윙을 닫으면 이어서 읽어와요."); },
+  winglater: function(){ send({ type: "wing", step: "later" }, wingReply); },
+  wingdiag: function(){ send({ type: "wing", step: "diag" }); toast("진단 내용을 모으는 중…"); },
   pickfile: function(){ $("file").click(); },
   pickalt: function(){ send({ type: "pick" }, function(r){ if (r.file) handleFile(r.file); else if (r.err) toast(r.err); }); },
   paste: function(){ send({ type: "paste" }, function(r){ if (!r.text) { toast("복사해 둔 내용이 없어요"); return; } handleFile({ name: "붙여넣은 스냅샷", kind: "json", text: r.text, from: "paste" }); }); },
   syncok: function(){ var sh = S.sheet, r = sh.res.report; ST = sh.res.state; fileDone(sh.file); closeSheet(); changed(); toast("동기화했어요" + (r.deducted.length ? " · 창고 자동 차감 " + r.deducted.length + "건" : "")); },
+  syncundo: function(){ var sh = S.sheet; if (sh && sh.prev) { ST = sh.prev; closeSheet(); changed(); toast("가져오기 전으로 되돌렸어요"); } },
   snapall: function(){ var sh = S.sheet; try { ST = Core.fromSnapshot(sh.json, ST); } catch (e) { toast(e.message); return; } fileDone(sh.file); closeSheet(); S.tab = "home"; changed(); toast("스냅샷을 불러왔어요 · 상품 " + ST.skus.length + "개"); },
   snapsync: function(){ var sh = S.sheet; try { previewSync(Core.rowsFromSnapshot(sh.json), { source: sh.name, syncTime: Core.str(sh.json.sync_time) || Core.stamp(Date.now()) }, sh.file); } catch (e) { toast(e.message); } },
   export: function(){ var d = new Date(), p = function(n){ return String(n).padStart(2, "0"); }; send({ type: "export", name: "inventory_snapshot_" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + p(d.getHours()) + p(d.getMinutes()) + ".json", text: JSON.stringify(Core.toSnapshot(ST, Date.now()), null, 2) }); toast("내보내는 중…"); },

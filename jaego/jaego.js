@@ -302,11 +302,13 @@ const Core = (() => {
 
 // ===== 재고 관제센터 (JAEGO_SCRIPT_MARK) =====
 // Scriptable 앱에서 돌아가는 스크립트입니다. 재고 데이터는 아이폰 안(스크립트 폴더의 jaego-data)에만 저장됩니다.
-const VERSION = "1.0.0"
+const VERSION = "1.1.0"
 const UPDATE_URL = "https://raw.githubusercontent.com/reim2140-pixel/zombie/claude/sleepy-dirac-3yqk5q/jaego/jaego.js"
 const DATA_DIR = "jaego-data"
 const DAY = 86400000
 const MAX_FILE = 4 * 1024 * 1024
+// 쿠팡 윙 › 로켓그로스 › 재고현황 (시험할 때만 다른 주소로 바꿉니다)
+const WING_URL = typeof __JAEGO_WING__ === "string" ? __JAEGO_WING__ : "https://wing.coupang.com/tenants/rfm-inventory/management/list"
 
 const pad2 = (n) => String(n).padStart(2, "0")
 const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) }
@@ -501,8 +503,132 @@ async function handleUI(msg) {
     case "inboxdone": { Store.inboxDone(String(msg.name || "")); return { ok: 1 } }
     case "refresh": return { inbox: await within(Store.inboxFiles(), 8000) || [] }
     case "update": return { toast: await selfUpdate() }
+    case "wing": return wingStep(String(msg.step || "auto"))
     default: return {}
   }
+}
+
+// ---------- 쿠팡 윙에서 가져오기 ----------
+// 윙 화면을 따로 하나 열어(사람이 직접 로그인), 그 화면에서 윙이 내려 주는 재고현황 엑셀을 받아옵니다.
+// 비밀번호·OTP 는 앱이 읽거나 저장하지 않습니다. 한 번 누를 때 재고현황을 한 번만 받습니다(자동 반복 없음).
+const Wing = { view: null, nav: [], afterClose: false }
+const wingHost = () => (/^https?:\/\/([^\/]+)/.exec(WING_URL) || [])[1] || ""
+const wingPath = () => (/^https?:\/\/[^\/]+(\/[^\/?#]+\/[^\/?#]+\/)/.exec(WING_URL) || [])[1] || "/"     // "/tenants/rfm-inventory/"
+// 윙 화면에 심는 코드 + 부를 함수. wait 이면 결과를 completion 으로 돌려받습니다.
+function wingJS(call, wait) {
+  const boot = WING_JS.replace("__HOST__", () => wingHost()).replace("__PATH__", () => wingPath())
+  if (wait) return boot + "\n;(async function(){ var r = null; try { r = await (" + call + ") } catch (e) { r = { err: String(e && e.message || e) } } completion(JSON.stringify(r)) })();null"
+  return boot + "\n;(function(){ try { return " + call + " } catch (e) { return JSON.stringify({ err: String(e && e.message || e) }) } })()"
+}
+async function wingCall(call, wait, ms) {
+  if (!Wing.view) return null
+  let raw = null
+  try { raw = await within(Promise.resolve().then(() => Wing.view.evaluateJavaScript(wingJS(call, wait), !!wait)), ms || 8000) } catch (e) { trail("윙 화면 읽기 오류: " + errText(e)); return null }
+  if (raw === "timeout" || raw === null || raw === undefined) return null
+  try { return typeof raw === "string" ? JSON.parse(raw) : raw } catch (e) { return null }
+}
+async function wingLoad() {
+  if (!Wing.view) {
+    Wing.view = new WebView()
+    // 윙 화면이 어디로 이동하는지만 적어 둡니다 (파일을 주소로 내려 주는 경우를 알아채려고). 막지는 않습니다.
+    try { Wing.view.shouldAllowRequest = (req) => { try { Wing.nav.push(String(req.url)); if (Wing.nav.length > 80) Wing.nav.shift() } catch (e) {} return true } } catch (e) {}
+  }
+  Wing.nav = []
+  trail("윙을 여는 중")
+  const r = await within(Promise.resolve().then(() => Wing.view.loadURL(WING_URL)), 25000)
+  trail(r === "timeout" ? "윙이 늦게 열림" : "윙 열림")
+  return r !== "timeout"
+}
+const wingState = async () => (await wingCall("__jg.state()", false, 6000)) || {}
+async function wingUntil(test, ms) {
+  let s = {}
+  for (let i = 0, n = Math.ceil(ms / 700); i < n; i++) { s = await wingState(); if (test(s)) return s; await pause(700) }
+  return s
+}
+const wingFileName = () => { const d = new Date(); return "inventory_health_sku_info_" + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds()) + ".xlsx" }
+// 윙 화면이 받아 둔 엑셀을 꺼냅니다. 못 찾으면 null
+async function wingCollect(from) {
+  const urls = Wing.nav.slice(from || 0).filter((u) => /^https?:/i.test(u) && u !== WING_URL).slice(-4)
+  const r = await wingCall("__jg.collect(" + JSON.stringify(urls) + ")", true, 40000)
+  if (r && r.b64) return { name: r.name || wingFileName(), kind: "xlsx", b64: r.b64, from: "wing" }
+  // 다른 사이트(파일 보관 서버)의 주소는 앱이 직접 받아 봅니다
+  for (const u of ((r && r.open) || []).slice(0, 3)) {
+    try {
+      const d = await within(Promise.resolve().then(() => new Request(u).load()), 20000)
+      const b = d && d !== "timeout" && d.toBase64String ? d.toBase64String() : ""
+      if (b.slice(0, 4) === "UEsD") return { name: (/([^\/?#]+\.xlsx)/i.exec(u) || [])[1] || wingFileName(), kind: "xlsx", b64: b, from: "wing" }
+    } catch (e) {}
+  }
+  return null
+}
+// 윙 재고현황 화면에서 '엑셀 다운로드 → 엑셀 다운로드 요청'을 대신 눌러 파일을 받습니다
+async function wingExport() {
+  let s = await wingUntil((x) => x.exp || x.bin || (x.href && !x.on && x.ready === "complete"), 15000)
+  if (!s.href) return { need: "open", why: "윙 화면을 읽지 못했어요" }
+  if (!s.logged) return { need: "login" }
+  if (!s.on) return { need: "open", why: "윙 재고현황 화면이 열리지 않았어요" }
+  const mark = Wing.nav.length
+  if (!s.bin) {
+    if (!s.exp) return { need: "manual" }
+    trail("윙: 엑셀 다운로드 누름")
+    await wingCall('__jg.click("엑셀 다운로드")', false)
+    const got = (x) => x.bin || x.dl || Wing.nav.length > mark
+    s = await wingUntil((x) => x.req || got(x), 6000)
+    if (s.req && !got(s)) {
+      trail("윙: 요청 누름")
+      await wingCall('__jg.click("엑셀 다운로드 요청")', false)
+      s = await wingUntil(got, 30000)          // 윙이 파일을 만드는 동안 기다립니다
+    }
+    if (!got(s)) { trail("윙: 눌러도 파일이 오지 않음"); return { need: "manual" } }
+    if (!s.bin) await pause(1500)
+  }
+  const file = await wingCollect(mark)
+  trail(file ? "윙: 엑셀 받음" : "윙: 엑셀을 받지 못함")
+  return file ? { file } : { need: "manual" }
+}
+// 윙 화면을 사람에게 보여 줍니다 (로그인하거나 직접 누르도록). 닫을 때까지 기다립니다. 띄우지 못했으면 false
+async function wingPresent() {
+  if (!Wing.view && !(await wingLoad())) return false
+  await wingState()            // 재고현황 화면이면 지켜보기 시작 (로그인 화면이면 아무것도 안 함)
+  await pause(400)
+  const t = Date.now()
+  let ok = true
+  try { await Wing.view.present(true) } catch (e) { ok = false; trail("윙 띄우기 오류: " + errText(e)) }
+  return ok && Date.now() - t > 1200
+}
+// 사람이 윙 화면을 닫은 뒤: 받아 둔 파일이 있으면 그것을, 없으면 (로그인됐으니) 한 번 더 알아서 받아 봅니다
+async function wingAfter() {
+  const s = await wingState()
+  if (s.bin || s.dl) { const f = await wingCollect(0); if (f) return { file: f } }
+  if (s.href && (!s.logged || s.pw)) return { need: "login", again: 1 }
+  if (!(await wingLoad())) return { need: "open", why: "윙이 응답하지 않아요" }
+  return wingExport()
+}
+async function wingStep(step) {
+  if (step === "auto") {
+    if (!(await wingLoad())) return { need: "open", why: "윙이 응답하지 않아요. 인터넷 연결을 확인해 주세요." }
+    return wingExport()
+  }
+  if (step === "open") {
+    if (!(await wingPresent())) return { need: "close" }
+    return wingAfter()
+  }
+  if (step === "later") { Wing.afterClose = true; return { later: 1 } }
+  if (step === "diag") {
+    const d = (await wingCall("__jg.diag(" + JSON.stringify(Wing.nav.slice(-12)) + ")", false, 8000)) || { err: "윙 화면을 읽지 못했어요" }
+    d.app = VERSION; d.trail = TRAIL.list.slice(-14).map((x) => x[1])
+    Pasteboard.copy(JSON.stringify(d))
+    return { toast: "진단 내용을 복사했어요. 채팅에 붙여넣어 보내 주세요." }
+  }
+  return {}
+}
+// 재고 화면을 닫은 뒤에 윙을 띄우는 길 (재고 화면 위에 윙을 띄우지 못할 때)
+async function wingStandalone() {
+  try { const a = new Alert(); a.title = "쿠팡 윙을 열게요"; a.message = "로그인한 뒤 재고현황 화면이 보이면 왼쪽 위 Close(닫기)를 눌러 주세요."; a.addAction("확인"); await a.present() } catch (e) {}
+  if (!(await wingPresent())) return { toast: "윙 화면을 띄우지 못했어요" }
+  const r = await wingAfter()
+  if (r.file) return { file: r.file }
+  return { toast: r.need === "login" ? "윙 로그인이 되지 않았어요. 다시 시도해 주세요." : "윙에서 재고를 받지 못했어요. 동기화 › 윙에서 가져오기를 다시 눌러 주세요." }
 }
 
 // ---------- 위젯 (간단히: 지금 손봐야 할 것 몇 건인지) ----------
@@ -545,6 +671,7 @@ function buildWidget(st, family, now) {
 //  · 화면의 말을 기다리는 호출(__pump)은 띄우기 전에 걸어 두고,
 //  · 그 뒤로는 화면이 먼저 말을 걸었을 때만 대답합니다. 화면 쪽도 뜬 직후 얼마 동안은 말을 걸지 않습니다.
 async function runApp(extra) {
+  TRAIL.visible = false; TRAIL.done = false
   trail("재고를 읽는 중")
   const st = await Store.load()
   trail("재고 읽음 · " + st.skus.length + "개")
@@ -585,6 +712,12 @@ async function runApp(extra) {
   open = false
   TRAIL.done = true
   if (!TRAIL.visible && Date.now() - t2 < 1500) { trail("띄우자마자 끝남"); await explain("재고 화면을 띄우지 못했어요") }
+  // 재고 화면을 닫은 뒤에 윙을 열기로 했으면: 윙 → 받은 파일을 들고 재고 화면을 다시 엽니다
+  if (Wing.afterClose) {
+    Wing.afterClose = false
+    const r = await wingStandalone()
+    return runApp({ files: r.file ? [r.file] : [], toast: r.toast || "" })
+  }
 }
 
 // ---------- 실행 ----------
@@ -612,6 +745,228 @@ async function main() {
   if (q.act === "update") { let r = ""; try { r = await selfUpdate() } catch (e) { r = "업데이트 실패: " + errText(e) } return runApp({ toast: r, files }) }
   return runApp({ files })
 }
+
+// ---------- 쿠팡 윙 화면 안에서 도는 코드 (src/wing.js 에서 생성) ----------
+const WING_JS = [
+  "// ===== 쿠팡 윙 화면 안에서 도는 코드 =====",
+  "// 사람이 직접 로그인한 윙 '로켓그로스 재고현황' 화면에서, 윙이 내려 주는 재고현황 엑셀을 받아 둡니다.",
+  "// 로그인 화면(비밀번호 칸이 있는 화면)과 윙이 아닌 사이트에서는 아무것도 하지 않습니다. 비밀번호·OTP 는 읽지 않습니다.",
+  "(function () {",
+  "  if (window.__jg && window.__jg.v === 1) return",
+  "  var HOST = \"__HOST__\", PATH = \"__PATH__\"      // 윙 사이트의 재고현황 화면에서만 동작합니다",
+  "  var BTN1 = \"엑셀 다운로드\", BTN2 = \"엑셀 다운로드 요청\"",
+  "  var J = (window.__jg = { v: 1, caps: [], steps: [], errs: [] })",
+  "  var F0 = window.fetch ? window.fetch.bind(window) : null",
+  "",
+  "  function note(c) { try { c.t = Date.now(); J.caps.push(c); if (J.caps.length > 40) J.caps.shift() } catch (e) {} }",
+  "  function norm(s) { return String(s === undefined || s === null ? \"\" : s).replace(/\\s+/g, \" \").trim() }",
+  "  // 이 창과, 들여다볼 수 있는 안쪽 창(같은 사이트의 iframe)들",
+  "  function wins() {",
+  "    var out = []",
+  "    ;(function walk(w, depth) {",
+  "      try { void w.document.body } catch (e) { return }",
+  "      if (out.indexOf(w) >= 0) return",
+  "      out.push(w)",
+  "      if (depth >= 3) return",
+  "      for (var i = 0; i < w.frames.length; i++) { try { walk(w.frames[i], depth + 1) } catch (e) {} }",
+  "    })(window, 0)",
+  "    return out",
+  "  }",
+  "  function hasPassword() { var ws = wins(); for (var i = 0; i < ws.length; i++) { try { if (ws[i].document.querySelector(\"input[type=password]\")) return true } catch (e) {} } return false }",
+  "  function loggedIn() { return location.host === HOST && !hasPassword() && !/login|signin|xauth/i.test(location.host + location.pathname) }",
+  "  function onPage() { return loggedIn() && location.pathname.indexOf(PATH) === 0 }",
+  "",
+  "  // ---------- 윙이 주고받는 것 지켜보기 (재고현황 화면에서만) ----------",
+  "  function finXHR(x) {",
+  "    var c = x.__jg",
+  "    if (!c || c.done) return",
+  "    c.done = 1; c.st = x.status",
+  "    try { c.ct = x.getResponseHeader(\"content-type\") || \"\" } catch (e) { c.ct = \"\" }",
+  "    try { var cd = x.getResponseHeader(\"content-disposition\"); if (cd) c.cd = cd } catch (e) {}",
+  "    var rt = x.responseType",
+  "    if (rt === \"blob\" || rt === \"arraybuffer\") { var r = x.response; if (r) { c.n = r.size || r.byteLength || 0; c.bin = r } }",
+  "    else if (rt === \"json\") { try { c.text = JSON.stringify(x.response).slice(0, 600000); c.n = c.text.length } catch (e) {} }",
+  "    else if (rt === \"\" || rt === \"text\") { var t = \"\"; try { t = x.responseText || \"\" } catch (e) {} c.n = t.length; if (/json/i.test(c.ct) || /^\\s*[\\[{]/.test(t.slice(0, 20))) c.text = t.slice(0, 600000) }",
+  "    note(c)",
+  "  }",
+  "  function finFetch(c, res) {",
+  "    c.st = res.status; c.ct = res.headers.get(\"content-type\") || \"\"",
+  "    var cd = res.headers.get(\"content-disposition\"); if (cd) c.cd = cd",
+  "    if (/json|text\\/plain/i.test(c.ct)) res.text().then(function (t) { c.n = t.length; c.text = t.slice(0, 600000); note(c) }, function () { note(c) })",
+  "    else if (cd || /sheet|excel|octet|zip|csv/i.test(c.ct)) res.arrayBuffer().then(function (b) { c.n = b.byteLength; c.bin = b; note(c) }, function () { note(c) })",
+  "    else note(c)",
+  "  }",
+  "  function hook(w) {",
+  "    try {",
+  "      if (w.__jgHooked) return",
+  "      w.__jgHooked = 1",
+  "      var XP = w.XMLHttpRequest && w.XMLHttpRequest.prototype",
+  "      if (XP) {",
+  "        var xo = XP.open, xs = XP.send",
+  "        XP.open = function (m, u) { try { this.__jg = { k: \"xhr\", m: String(m || \"GET\").toUpperCase(), u: String(u) } } catch (e) {} return xo.apply(this, arguments) }",
+  "        XP.send = function (body) {",
+  "          var x = this",
+  "          try { if (x.__jg && hasPassword()) x.__jg = null } catch (e) {}",
+  "          try { if (x.__jg) { if (typeof body === \"string\") x.__jg.body = body.slice(0, 2000); x.addEventListener(\"loadend\", function () { try { finXHR(x) } catch (e) {} }) } } catch (e) {}",
+  "          return xs.apply(this, arguments)",
+  "        }",
+  "      }",
+  "      var wf = w.fetch",
+  "      if (wf) w.fetch = function (input, init) {",
+  "        try { if (hasPassword()) return wf.apply(this, arguments) } catch (e) {}",
+  "        var c = { k: \"fetch\", m: \"GET\", u: \"\" }",
+  "        try {",
+  "          c.u = String(typeof input === \"string\" ? input : (input && input.url) || input)",
+  "          c.m = String((init && init.method) || (input && input.method) || \"GET\").toUpperCase()",
+  "          if (init && typeof init.body === \"string\") c.body = init.body.slice(0, 2000)",
+  "        } catch (e) {}",
+  "        var p = wf.apply(this, arguments)",
+  "        try { p.then(function (res) { try { finFetch(c, res.clone()) } catch (e) {} }, function () {}) } catch (e) {}",
+  "        return p",
+  "      }",
+  "      // 화면이 파일을 만들어 내려 줄 때 (blob 주소)",
+  "      if (w.URL && w.URL.createObjectURL) {",
+  "        var co = w.URL.createObjectURL",
+  "        w.URL.createObjectURL = function (b) { try { if (b && b.size > 500 && typeof b.arrayBuffer === \"function\") note({ k: \"blob\", n: b.size, ct: b.type || \"\", bin: b }) } catch (e) {} return co.apply(this, arguments) }",
+  "      }",
+  "      // 내려받기 링크 · 새 창",
+  "      var AP = w.HTMLAnchorElement && w.HTMLAnchorElement.prototype",
+  "      if (AP) { var ac = AP.click; AP.click = function () { try { note({ k: \"a\", u: String(this.href || \"\"), name: this.getAttribute(\"download\") || \"\" }) } catch (e) {} return ac.apply(this, arguments) } }",
+  "      w.document.addEventListener(\"click\", function (e) {",
+  "        try { var a = e.target && e.target.closest && e.target.closest(\"a[href]\"); if (a && (a.hasAttribute(\"download\") || /\\.(xlsx|xls|csv)(\\?|$)|download|excel/i.test(a.href))) note({ k: \"a\", u: String(a.href), name: a.getAttribute(\"download\") || \"\" }) } catch (x) {}",
+  "      }, true)",
+  "      var wo = w.open",
+  "      if (wo) w.open = function (u) { try { if (u) note({ k: \"open\", u: String(u) }) } catch (e) {} return wo.apply(this, arguments) }",
+  "    } catch (e) { J.errs.push(\"hook: \" + (e && e.message)) }",
+  "  }",
+  "",
+  "  // ---------- 글자로 단추 찾기 ----------",
+  "  function find(text) {",
+  "    var ws = wins(), best = null, want = norm(text).replace(/ /g, \"\")",
+  "    for (var i = 0; i < ws.length && !best; i++) {",
+  "      var els",
+  "      try { els = ws[i].document.querySelectorAll(\"button,a,[role=button],[role=menuitem],li,span,div,label,p\") } catch (e) { continue }",
+  "      for (var k = 0; k < els.length; k++) {",
+  "        var el = els[k]",
+  "        if (norm(el.textContent).replace(/ /g, \"\") !== want) continue   // 띄어쓰기는 달라도 같은 글자로 봅니다",
+  "        if (!best || best.contains(el)) best = el      // 같은 글자면 가장 안쪽 것",
+  "      }",
+  "    }",
+  "    return best",
+  "  }",
+  "  J.click = function (text) {",
+  "    if (!onPage() || (text !== BTN1 && text !== BTN2)) { J.steps.push(\"누르지 않음: \" + text); return JSON.stringify({ ok: false }) }",
+  "    var el = find(text)",
+  "    if (!el) { J.steps.push(\"없음: \" + text); return JSON.stringify({ ok: false }) }",
+  "    var t = el.closest(\"button,a,[role=button],[role=menuitem]\") || el",
+  "    if (t.disabled) { J.steps.push(\"눌 수 없음: \" + text); return JSON.stringify({ ok: false }) }",
+  "    t.click()",
+  "    J.steps.push(\"누름: \" + text)",
+  "    return JSON.stringify({ ok: true })",
+  "  }",
+  "",
+  "  // ---------- 지금 상태 ----------",
+  "  var isLink = function (c) { return (c.k === \"a\" || c.k === \"open\") && c.u && !/^(blob|javascript|about):/i.test(c.u) }",
+  "  J.state = function () {",
+  "    var logged = loggedIn(), pw = hasPassword(), on = onPage()",
+  "    if (on) { var ws = wins(); for (var i = 0; i < ws.length; i++) hook(ws[i]) }",
+  "    return JSON.stringify({",
+  "      href: location.href.slice(0, 200), host: location.host, logged: logged, pw: pw, ready: document.readyState,",
+  "      on: on, exp: on && !!find(BTN1), req: on && !!find(BTN2), hooked: !!window.__jgHooked, caps: J.caps.length,",
+  "      bin: J.caps.some(function (c) { return !!c.bin }), dl: J.caps.some(isLink),",
+  "    })",
+  "  }",
+  "",
+  "  // ---------- 받아 둔 엑셀 꺼내기 ----------",
+  "  function b64(u8) { var s = \"\", n = 0x8000; for (var i = 0; i < u8.length; i += n) s += String.fromCharCode.apply(null, u8.subarray(i, i + n)); return btoa(s) }",
+  "  function isXlsx(u8) { return u8.length > 800 && u8[0] === 0x50 && u8[1] === 0x4b }",
+  "  function fileName(c) {",
+  "    var m = /filename\\*?=(?:UTF-8'')?\"?([^\";]+)/i.exec(c.cd || \"\")",
+  "    var n = m ? m[1] : c.name || \"\"",
+  "    try { n = decodeURIComponent(n) } catch (e) {}",
+  "    if (!n) { var a = J.caps.filter(function (x) { return x.k === \"a\" && x.name }).pop(); if (a) n = a.name }",
+  "    return /\\.xlsx$/i.test(n) ? n : \"\"",
+  "  }",
+  "  J.collect = async function (extra) {",
+  "    var bins = J.caps.filter(function (c) { return !!c.bin }).reverse()",
+  "    for (var i = 0; i < bins.length; i++) {",
+  "      try {",
+  "        var raw = bins[i].bin, buf = raw instanceof ArrayBuffer ? raw : raw.byteLength !== undefined && raw.buffer ? raw.buffer : await raw.arrayBuffer()",
+  "        var u8 = new Uint8Array(buf)",
+  "        if (isXlsx(u8)) return { b64: b64(u8), name: fileName(bins[i]), via: bins[i].k }",
+  "      } catch (e) { J.errs.push(\"bin: \" + (e && e.message)) }",
+  "    }",
+  "    // 내려받기 주소로 보이는 것들을 직접 받아 봅니다 (같은 사이트는 로그인 상태 그대로)",
+  "    var urls = (extra || []).concat(J.caps.filter(isLink).map(function (c) { return c.u }))",
+  "    J.caps.forEach(function (c) { if (c.text) { var m = c.text.match(/https?:\\\\?\\/\\\\?\\/[^\"'\\s\\\\]+?\\.xlsx[^\"'\\s\\\\]*/gi); if (m) urls = urls.concat(m.map(function (s) { return s.replace(/\\\\\\//g, \"/\") })) } })",
+  "    var seen = {}, later = []",
+  "    urls = urls.filter(function (u) { if (!u || seen[u]) return false; seen[u] = 1; return true }).slice(-6)",
+  "    for (var k = urls.length - 1; k >= 0; k--) {",
+  "      var abs = \"\"",
+  "      try { abs = new URL(urls[k], location.href).href } catch (e) { continue }",
+  "      // 다른 사이트(파일 보관 서버)의 주소는 화면에서 읽을 수 없어, 앱이 직접 받도록 넘깁니다",
+  "      if (abs.indexOf(location.origin + \"/\") !== 0) { later.push(abs); continue }",
+  "      try {",
+  "        if (!F0) throw new Error(\"fetch 없음\")",
+  "        var res = await F0(abs, { credentials: \"include\" })",
+  "        var body = new Uint8Array(await res.arrayBuffer())",
+  "        if (isXlsx(body)) return { b64: b64(body), name: fileName({ cd: res.headers.get(\"content-disposition\") || \"\" }) || (/([^\\/?#]+\\.xlsx)/i.exec(abs) || [])[1] || \"\", via: \"url\" }",
+  "      } catch (e) { J.errs.push(\"url: \" + (e && e.message)) }",
+  "    }",
+  "    return { b64: \"\", open: later }",
+  "  }",
+  "",
+  "  // ---------- 진단: 윙 화면이 어떻게 생겼는지 (값은 빼고 모양만) ----------",
+  "  function mask(u) {",
+  "    try {",
+  "      var x = new URL(u, location.href), keys = []",
+  "      x.searchParams.forEach(function (v, k) { if (keys.indexOf(k) < 0) keys.push(k) })",
+  "      return (x.origin === location.origin ? \"\" : x.origin) + x.pathname.replace(/\\d{5,}/g, \"#\").replace(/[0-9a-f]{8}-[0-9a-f-]{20,}/gi, \"#\") + (keys.length ? \"?\" + keys.join(\"&\") : \"\")",
+  "    } catch (e) { return String(u).slice(0, 60) }",
+  "  }",
+  "  function shape(text) {",
+  "    try {",
+  "      var j = JSON.parse(text), best = null",
+  "      ;(function walk(v, path, d) {",
+  "        if (d > 4 || !v || typeof v !== \"object\") return",
+  "        if (Array.isArray(v)) { if (v.length && v[0] && typeof v[0] === \"object\" && !Array.isArray(v[0]) && (!best || v.length > best.n)) best = { at: path, n: v.length, keys: Object.keys(v[0]).slice(0, 45) }; return }",
+  "        Object.keys(v).slice(0, 30).forEach(function (k) { walk(v[k], path + \".\" + k, d + 1) })",
+  "      })(j, \"\", 0)",
+  "      return { top: Array.isArray(j) ? \"[\" + j.length + \"]\" : Object.keys(j).slice(0, 15), list: best }",
+  "    } catch (e) { return null }",
+  "  }",
+  "  J.diag = function (nav) {",
+  "    if (!loggedIn()) return JSON.stringify({ v: 1, href: mask(location.href), logged: false, pw: hasPassword() })   // 로그인 화면은 들여다보지 않습니다",
+  "    var ws = wins(), out = { v: 1, href: mask(location.href), title: norm(document.title).slice(0, 40), logged: loggedIn(), pw: hasPassword(), vw: [window.innerWidth, window.innerHeight], frames: ws.length - 1, steps: J.steps.slice(-12), errs: J.errs.slice(-8) }",
+  "    var btn = [], tables = [], grid = 0",
+  "    ws.forEach(function (w) {",
+  "      try {",
+  "        var d = w.document",
+  "        Array.prototype.forEach.call(d.querySelectorAll(\"button,a,[role=button],[role=menuitem],[role=tab]\"), function (el) { var t = norm(el.textContent); if (t && t.length <= 16 && /엑셀|다운|조회|검색|요청|내역|excel/i.test(t) && btn.indexOf(t) < 0 && btn.length < 20) btn.push(t) })",
+  "        Array.prototype.forEach.call(d.querySelectorAll(\"table\"), function (t) {",
+  "          var cells = function (r) { return Array.prototype.map.call(r ? r.cells : [], function (c) { return norm(c.innerText || c.textContent).slice(0, 22) }).slice(0, 34) }",
+  "          var body = t.tBodies && t.tBodies[0] && t.tBodies[0].rows[0]",
+  "          tables.push({ rows: t.rows.length, head: [cells(t.rows[0]), cells(t.rows[1])], row: cells(body) })",
+  "        })",
+  "        grid += d.querySelectorAll(\"[role=grid],[role=row]\").length",
+  "      } catch (e) {}",
+  "    })",
+  "    out.btn = btn",
+  "    out.tables = tables.sort(function (a, b) { return b.rows - a.rows }).slice(0, 2)",
+  "    out.grid = grid",
+  "    try { out.api = performance.getEntriesByType(\"resource\").filter(function (e) { return /xmlhttprequest|fetch/.test(e.initiatorType) }).map(function (e) { return mask(e.name) }).filter(function (u, i, a) { return a.indexOf(u) === i }).slice(-25) } catch (e) {}",
+  "    out.nav = (nav || []).map(mask).slice(-12)",
+  "    out.caps = J.caps.slice(-20).map(function (c) {",
+  "      var o = { k: c.k, m: c.m, u: c.u ? mask(c.u) : undefined, st: c.st, ct: (c.ct || \"\").split(\";\")[0], n: c.n, bin: c.bin ? 1 : undefined, name: c.name || undefined, cd: c.cd ? c.cd.slice(0, 60) : undefined }",
+  "      if (c.body) { try { o.body = Object.keys(JSON.parse(c.body)).slice(0, 20) } catch (e) { o.body = \"(\" + c.body.length + \"자)\" } }",
+  "      if (c.text) o.json = shape(c.text)",
+  "      return o",
+  "    })",
+  "    return JSON.stringify(out)",
+  "  }",
+  "})()",
+  ""
+].join("\n")
 
 // ---------- 화면 HTML (src/ui.html 에서 생성) ----------
 const UI_HTML = [
@@ -923,6 +1278,8 @@ const UI_HTML = [
   "details{margin-top:12px;font-size:13px;color:var(--ink2)}",
   "details summary{list-style:none;font-weight:700;color:var(--ink3);text-align:center;padding:6px}",
   "details summary::-webkit-details-marker{display:none}",
+  ".spin{width:46px;height:46px;margin:28px auto 18px;border-radius:50%;border:4px solid var(--well);border-top-color:var(--accent);animation:spin 1s linear infinite}",
+  "@keyframes spin{to{transform:rotate(360deg)}}",
   "#toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));z-index:30;transform:translate(-50%,-140px);max-width:88%;padding:12px 18px;border-radius:20px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:600;text-align:center;transition:transform .3s cubic-bezier(.2,.9,.25,1);box-shadow:0 12px 30px -10px rgba(0,0,0,.4)}",
   "#toast.on{transform:translate(-50%,0)}",
   "</style>",
@@ -1349,13 +1706,13 @@ const UI_HTML = [
   "// ---------- 관제 (첫 화면) ----------",
   "function topBar(title, sub){",
   "  return '<header class=\"top\"><div class=\"logo\">' + ic(\"radar\", 22) + '</div><div class=\"brand\"><b>' + esc(title) + \"</b><span>\" + esc(sub) + '</span></div>' +",
-  "    '<button class=\"ib\" data-act=\"theme\" aria-label=\"화면 모드 바꾸기\">' + ic(ST.theme === \"dark\" ? \"sun\" : \"moon\", 20) + '</button><button class=\"ib pri\" data-act=\"import\" aria-label=\"동기화\">' + ic(\"sync\", 20) + \"</button></header>\";",
+  "    '<button class=\"ib\" data-act=\"theme\" aria-label=\"화면 모드 바꾸기\">' + ic(ST.theme === \"dark\" ? \"sun\" : \"moon\", 20) + '</button><button class=\"ib pri\" data-act=\"wing\" aria-label=\"쿠팡 윙에서 가져오기\">' + ic(\"sync\", 20) + \"</button></header>\";",
   "}",
   "function syncBar(){",
   "  var at = Core.parseStamp(ST.syncTime), h = at ? (NOW - at) / 3600000 : 1e9;",
   "  var cls = h < 18 ? \"\" : h < 48 ? \" warn\" : \" crit\";",
   "  var text = at ? \"쿠팡 윙 <b class=\\\"n\\\">\" + esc(ST.syncTime.slice(5).replace(\"-\", \"/\")) + \"</b> 기준\" : \"아직 동기화하지 않았어요\";",
-  "  return '<button class=\"sync' + cls + '\" data-act=\"import\"><i></i><span>' + text + \"</span><em>\" + (at ? ago(at) : \"\") + \"</em>\" + ic(\"chev\", 16) + \"</button>\";",
+  "  return '<button class=\"sync' + cls + '\" data-act=\"wing\"><i></i><span>' + text + \"</span><em>\" + (at ? ago(at) : \"\") + \"</em>\" + ic(\"chev\", 16) + \"</button>\";",
   "}",
   "function todoList(){",
   "  var out = [], nm = function(x){ return esc(x.s.name) + (x.s.opt ? \"<small>\" + esc(x.s.opt) + \"</small>\" : \"\"); };",
@@ -1480,7 +1837,8 @@ const UI_HTML = [
   "  var item = function(icon, t, d, act, right){ return '<button class=\"set\" data-act=\"' + act + '\"><span class=\"ic\">' + ic(icon, 18) + '</span><span class=\"tx\"><b>' + t + \"</b>\" + (d ? \"<span>\" + d + \"</span>\" : \"\") + \"</span>\" + (right || '<span class=\"chev\">' + ic(\"chev\", 18) + \"</span>\") + \"</button>\"; };",
   "  var h = topBar(\"설정\", \"버전 \" + ((BOOT && BOOT.version) || \"\"));",
   "  h += '<div class=\"sec\"><b>동기화</b></div><div class=\"card\">' +",
-  "    item(\"sync\", \"쿠팡 윙 엑셀·스냅샷 가져오기\", ST.syncTime ? \"마지막 \" + esc(ST.syncTime) + (last && last.source ? \" · \" + esc(last.source.slice(0, 26)) : \"\") : \"아직 가져온 적 없어요\", \"import\") +",
+  "    item(\"sync\", \"쿠팡 윙에서 가져오기\", \"단추 하나로 윙 재고현황을 읽어와요\", \"wing\") +",
+  "    item(\"file\", \"엑셀·스냅샷 파일 가져오기\", ST.syncTime ? \"마지막 \" + esc(ST.syncTime) + (last && last.source ? \" · \" + esc(last.source.slice(0, 26)) : \"\") : \"아직 가져온 적 없어요\", \"import\") +",
   "    item(\"out\", \"스냅샷 내보내기\", \"지금 상태를 JSON 파일로 저장하고 복사해요\", \"export\") + \"</div>\";",
   "  h += '<div class=\"sec\"><b>화면</b></div><div class=\"card\"><div class=\"set\"><span class=\"ic\">' + ic(ST.theme === \"dark\" ? \"moon\" : \"sun\", 18) + '</span><span class=\"tx\"><b>화면 모드</b></span><div class=\"seg\"><button class=\"' + (ST.theme === \"light\" ? \"on\" : \"\") + '\" data-act=\"setv\" data-k=\"theme\" data-v=\"light\">화이트</button><button class=\"' + (ST.theme === \"dark\" ? \"on\" : \"\") + '\" data-act=\"setv\" data-k=\"theme\" data-v=\"dark\">다크</button></div></div>' +",
   "    '<label class=\"set\"><span class=\"ic\">' + ic(\"store\", 18) + '</span><span class=\"tx\" style=\"flex:none\"><b>가게 이름</b></span><input id=\"store\" value=\"' + esc(ST.store) + '\" placeholder=\"적으면 맨 위에 보여요\" maxlength=\"20\"></label></div>';",
@@ -1492,9 +1850,9 @@ const UI_HTML = [
   "",
   "// ---------- 처음 화면 ----------",
   "function onboard(){",
-  "  return '<div class=\"onb\"><div class=\"big\">' + ic(\"radar\", 46) + \"</div><h1>재고 관제센터</h1><p>쿠팡 윙의 재고현황 엑셀이나<br>스냅샷 파일을 가져오면 바로 시작해요.</p>\" +",
-  "    '<div class=\"btns\"><button class=\"btn\" data-act=\"pickfile\">' + ic(\"file\", 20) + '파일 고르기</button><button class=\"btn ghost\" data-act=\"import\">다른 방법 보기</button></div>' +",
-  "    '<p class=\"hint\" style=\"margin-top:18px\">쿠팡 윙 › 로켓그로스 › 재고현황 › 엑셀 다운로드<br>파일 이름: inventory_health_sku_info_….xlsx</p></div>';",
+  "  return '<div class=\"onb\"><div class=\"big\">' + ic(\"radar\", 46) + \"</div><h1>재고 관제센터</h1><p>스냅샷 파일로 시작하거나,<br>쿠팡 윙에서 바로 읽어올 수 있어요.</p>\" +",
+  "    '<div class=\"btns\"><button class=\"btn\" data-act=\"pickfile\">' + ic(\"file\", 20) + '스냅샷 파일 고르기</button><button class=\"btn ghost\" data-act=\"wing\">' + ic(\"sync\", 20) + '쿠팡 윙에서 가져오기</button><button class=\"btn ghost\" data-act=\"import\">다른 방법 보기</button></div>' +",
+  "    '<p class=\"hint\" style=\"margin-top:18px\">창고 재고·원가가 든 스냅샷(.json)이 있으면 그것부터 고르세요.<br>그 뒤로는 오른쪽 위 ↻ 단추 하나로 쿠팡 재고를 새로 읽어와요.</p></div>';",
   "}",
   "",
   "// ---------- 그리기 ----------",
@@ -1561,24 +1919,53 @@ const UI_HTML = [
   "}",
   "function importSheet(){",
   "  var last = ST.syncs[0];",
-  "  return head(\"동기화\", \"쿠팡 재고 가져오기\", \"쿠팡 윙 › 로켓그로스 재고현황에서 받은 엑셀을 고르세요\") +",
-  "    '<div class=\"btns\" style=\"margin-top:4px\"><button class=\"btn\" data-act=\"pickfile\">' + ic(\"file\", 20) + \"엑셀·스냅샷 파일 고르기</button></div>\" +",
+  "  return head(\"동기화\", \"쿠팡 재고 가져오기\", \"윙에서 바로 읽어오거나, 받아 둔 파일을 고르세요\") +",
+  "    '<div class=\"btns\" style=\"margin-top:4px\"><button class=\"btn\" data-act=\"wing\">' + ic(\"sync\", 20) + '쿠팡 윙에서 가져오기</button><button class=\"btn ghost\" data-act=\"pickfile\">' + ic(\"file\", 20) + \"엑셀·스냅샷 파일 고르기</button></div>\" +",
   "    '<p class=\"hint\">엑셀(.xlsx)은 쿠팡 수치를 새로 반영하고, 그로스로 보낸 만큼 내 창고에서 자동으로 빼요.<br>스냅샷(.json)은 통째로 불러오거나 쿠팡 수치만 반영할 수 있어요.</p>' +",
   "    (last ? '<div class=\"blk\"><h3>마지막 동기화</h3><div class=\"kv\"><span>쿠팡 윙 기준</span><b class=\"n\">' + esc(last.syncTime) + '</b></div><div class=\"kv\"><span>바뀐 상품 · 자동 차감</span><b class=\"n\">' + last.updated + \"개 · \" + won(last.deducted) + \"개</b></div></div>\" : \"\") +",
   "    '<details><summary>파일 고르기가 안 될 때</summary><div class=\"btns\"><button class=\"btn ghost\" data-act=\"pickalt\">다른 방법으로 고르기</button><button class=\"btn ghost\" data-act=\"paste\">복사해 둔 스냅샷 붙여넣기</button></div>' +",
   "    '<p class=\"hint\">파일 앱에서 <b>Scriptable › jaego-data › inbox</b> 폴더에 파일을 넣어 두면<br>앱을 열 때 알아서 찾아 줘요.</p></details>';",
   "}",
+  "// 쿠팡 윙에서 가져오기: 앱이 윙 화면을 따로 열어 재고현황을 읽어 옵니다. 로그인만 사람이 직접 합니다.",
+  "function wingSheet(sh){",
+  "  var open = '<button class=\"btn\" data-act=\"wingopen\">' + ic(\"out\", 20) + \"윙 열기</button>\";",
+  "  var diag = '<button class=\"btn ghost\" data-act=\"wingdiag\">진단 복사</button>';",
+  "  var file = '<p class=\"hint\"><button data-act=\"import\" style=\"text-decoration:underline\">받아 둔 파일로 가져오기</button></p>';",
+  "  if (sh.busy) return head(\"동기화\", \"쿠팡 윙에서 가져오는 중\", \"\") + '<div class=\"spin\" role=\"status\" aria-label=\"가져오는 중\"></div><p class=\"hint\" id=\"wingmsg\">' + esc(sh.busy) + \"<br>1분쯤 걸릴 수 있어요. 이 화면을 닫지 말고 기다려 주세요.</p>\";",
+  "  if (sh.need === \"login\") return head(\"동기화\", \"윙 로그인이 필요해요\", \"\") +",
+  "    note(\"info\", \"ask\", sh.again ? \"아직 로그인되지 않았어요\" : \"윙이 열리면 로그인해 주세요\", \"재고현황 화면이 보이면 왼쪽 위 <b style=\\\"display:inline\\\">Close(닫기)</b>를 누르세요. 그러면 앱이 알아서 읽어와요. 비밀번호는 앱에 저장되지 않아요.\") +",
+  "    '<div class=\"btns\">' + open + \"</div>\" + file;",
+  "  if (sh.need === \"manual\") return head(\"동기화\", \"자동으로 받지 못했어요\", \"\") +",
+  "    note(\"info\", \"ask\", \"한 번만 직접 눌러 주세요\", \"윙이 열리면 재고현황에서 ‘엑셀 다운로드’ → ‘엑셀 다운로드 요청’을 누른 뒤, 왼쪽 위 <b style=\\\"display:inline\\\">Close(닫기)</b>를 눌러 주세요.\") +",
+  "    '<div class=\"btns\">' + open + diag + '</div><p class=\"hint\">계속 안 되면 ‘진단 복사’를 눌러 채팅에 붙여넣어 보내 주세요.</p>' + file;",
+  "  if (sh.need === \"close\") return head(\"동기화\", \"윙을 이 화면 위에 띄우지 못했어요\", \"\") +",
+  "    note(\"info\", \"ask\", \"다른 방법으로 열게요\", \"아래 단추를 누른 뒤 이 화면을 닫으면 윙이 열려요. 로그인하고 윙을 닫으면 재고 화면이 다시 열려요.\") +",
+  "    '<div class=\"btns\"><button class=\"btn\" data-act=\"winglater\">닫은 뒤에 윙 열기</button></div>' + file;",
+  "  if (sh.need === \"later\") return head(\"동기화\", \"이제 이 화면을 닫아 주세요\", \"\") +",
+  "    note(\"good\", \"check\", \"준비됐어요\", \"이 재고 화면을 아래로 쓸어내려 닫으면 윙이 열려요.\");",
+  "  return head(\"동기화\", \"윙에서 가져오지 못했어요\", \"\") +",
+  "    note(\"order\", \"ask\", esc(sh.why || \"윙 화면을 읽지 못했어요\"), \"다시 시도하거나, 윙을 열어 화면을 확인해 주세요.\") +",
+  "    '<div class=\"btns\"><button class=\"btn\" data-act=\"wing\">다시 시도</button>' + open.replace('class=\"btn\"', 'class=\"btn ghost\"') + diag + \"</div>\" + file;",
+  "}",
+  "function wingReply(r){",
+  "  if (r.file) { handleFile(r.file); return; }",
+  "  if (r.later) { S.sheet = { type: \"wing\", need: \"later\" }; renderSheet(); return; }",
+  "  S.sheet = { type: \"wing\", need: r.need || \"open\", why: r.why || r.err || \"\", again: r.again };",
+  "  renderSheet();",
+  "}",
+  "function wingGo(step, msg){ openSheet({ type: \"wing\", busy: msg }); send({ type: \"wing\", step: step }, wingReply); }",
   "function syncSheet(sh){",
   "  var r = sh.res.report, line = function(a, b){ return a === b ? \"\" : a + \"→\" + b; };",
-  "  var h = head(\"동기화 미리보기\", \"이렇게 반영할게요\", esc(sh.meta.source || \"\") + (sh.meta.syncTime ? \" · \" + esc(sh.meta.syncTime) + \" 기준\" : \"\"));",
+  "  var h = head(sh.done ? \"동기화 완료\" : \"동기화 미리보기\", sh.done ? \"재고를 정리했어요\" : \"이렇게 반영할게요\", esc(sh.meta.source || \"\") + (sh.meta.syncTime ? \" · \" + esc(sh.meta.syncTime) + \" 기준\" : \"\"));",
   "  h += '<div class=\"sumrow n\"><div><b>' + r.updated.length + \"</b><span>재고 변동</span></div><div><b>\" + r.deducted.length + \"</b><span>자동 차감</span></div><div><b>\" + r.added.length + \"</b><span>새 상품</span></div><div><b>\" + r.review.length + \"</b><span>확인 필요</span></div></div>\";",
-  "  if (r.deducted.length) h += '<div class=\"blk\"><h3>내 창고에서 자동으로 빼는 것</h3>' + r.deducted.map(function(x){ return '<div class=\"chg\"><b>' + esc(x.label) + '</b><span class=\"n\">창고 ' + won(x.from) + \"→\" + won(x.to) + \" <i>(-\" + won(x.qty) + \")</i></span></div>\"; }).join(\"\") + \"</div>\";",
+  "  if (r.deducted.length) h += '<div class=\"blk\"><h3>' + (sh.done ? \"내 창고에서 자동으로 뺀 것\" : \"내 창고에서 자동으로 빼는 것\") + '</h3>' + r.deducted.map(function(x){ return '<div class=\"chg\"><b>' + esc(x.label) + '</b><span class=\"n\">창고 ' + won(x.from) + \"→\" + won(x.to) + \" <i>(-\" + won(x.qty) + \")</i></span></div>\"; }).join(\"\") + \"</div>\";",
   "  if (r.review.length) h += '<div class=\"blk\"><h3>조금 늘어난 것 (자동으로 빼지 않아요)</h3>' + r.review.map(function(x){ return '<div class=\"chg\"><b>' + esc(x.label) + '</b><span class=\"n\">+' + x.qty + \"개 · 기록에서 확인</span></div>\"; }).join(\"\") + \"</div>\";",
   "  if (r.added.length) h += '<div class=\"blk\"><h3>새로 추적하는 상품 (원가를 입력해 주세요)</h3>' + r.added.map(function(x){ return '<div class=\"chg\"><b>' + esc(x.label) + '</b><span class=\"n\">쿠팡 ' + won(x.rgStock) + (x.inbound ? \" · 입고중 \" + won(x.inbound) : \"\") + \"</span></div>\"; }).join(\"\") + \"</div>\";",
   "  var rest = r.updated.filter(function(u){ return u.rg[0] !== u.rg[1] || u.inb[0] !== u.inb[1]; });",
   "  if (rest.length) h += '<div class=\"blk\"><h3>쿠팡 재고 변동</h3>' + rest.slice(0, 30).map(function(u){ return '<div class=\"chg\"><b>' + esc(u.label) + '</b><span class=\"n\">' + [line(u.rg[0], u.rg[1]) && \"판매가능 \" + line(u.rg[0], u.rg[1]), line(u.inb[0], u.inb[1]) && \"입고중 \" + line(u.inb[0], u.inb[1])].filter(Boolean).join(\" · \") + \"</span></div>\"; }).join(\"\") + \"</div>\";",
-  "  if (!r.updated.length && !r.added.length) h += note(\"good\", \"check\", \"재고 수량은 그대로예요\", \"판매·매출 수치만 새로 반영해요.\");",
-  "  h += '<p class=\"hint n\">엑셀 ' + r.total + \"줄 중 추적하지 않는 \" + r.skipped + \"줄(반품 등급·판매 없는 상품)은 건너뛰어요.</p>\";",
+  "  if (!r.updated.length && !r.added.length) h += note(\"good\", \"check\", \"재고 수량은 그대로예요\", sh.done ? \"판매·매출 수치만 새로 반영했어요.\" : \"판매·매출 수치만 새로 반영해요.\");",
+  "  h += '<p class=\"hint n\">' + (sh.done ? \"윙 재고현황 \" : \"엑셀 \") + r.total + \"줄 중 추적하지 않는 \" + r.skipped + \"줄(반품 등급·판매 없는 상품)은 \" + (sh.done ? \"건너뛰었어요\" : \"건너뛰어요\") + \".</p>\";",
+  "  if (sh.done) return h + '<div class=\"btns two\"><button class=\"btn ghost\" data-act=\"syncundo\">되돌리기</button><button class=\"btn\" data-act=\"close\">확인</button></div>';",
   "  return h + '<div class=\"btns two\"><button class=\"btn ghost\" data-act=\"close\">취소</button><button class=\"btn\" data-act=\"syncok\">반영하기</button></div>';",
   "}",
   "function snapSheet(sh){",
@@ -1620,7 +2007,7 @@ const UI_HTML = [
   "  var sh = S.sheet, el = $(\"sheet\");",
   "  $(\"app\").classList.toggle(\"sheet\", !!sh);",
   "  if (!sh) return;",
-  "  el.innerHTML = sh.type === \"sku\" ? skuSheet(sh.sku) : sh.type === \"wh\" ? whSheet(sh) : sh.type === \"import\" ? importSheet() : sh.type === \"sync\" ? syncSheet(sh) : sh.type === \"snap\" ? snapSheet(sh) :",
+  "  el.innerHTML = sh.type === \"sku\" ? skuSheet(sh.sku) : sh.type === \"wh\" ? whSheet(sh) : sh.type === \"import\" ? importSheet() : sh.type === \"wing\" ? wingSheet(sh) : sh.type === \"sync\" ? syncSheet(sh) : sh.type === \"snap\" ? snapSheet(sh) :",
   "    sh.type === \"info\" ? infoSheet(sh) : sh.type === \"add\" ? addSheet() : sh.type === \"hidden\" ? hiddenSheet() : sh.type === \"gmenu\" ? gmenuSheet(sh) : sh.type === \"wipe\" ? wipeSheet() : \"\";",
   "}",
   "",
@@ -1680,10 +2067,25 @@ const UI_HTML = [
   "    return;",
   "  }",
   "  if (f.kind !== \"xlsx\") { toast(\"엑셀(.xlsx)이나 스냅샷(.json) 파일만 읽을 수 있어요\"); return; }",
-  "  toast(\"엑셀을 읽는 중…\");",
+  "  var wing = f.from === \"wing\";",
+  "  if (!wing) toast(\"엑셀을 읽는 중…\");",
   "  readXlsx(f.buf || b64ToBuf(f.b64)).then(function(grid){",
-  "    previewSync(Core.rowsFromGrid(grid), { source: f.name, syncTime: Core.stampFromName(f.name) || Core.stamp(Date.now()) }, f);",
-  "  }).catch(function(e){ toast(e && e.message ? e.message : \"엑셀을 읽지 못했어요\"); });",
+  "    var rows = Core.rowsFromGrid(grid), meta = { source: wing ? \"쿠팡 윙\" : f.name, syncTime: Core.stampFromName(f.name) || Core.stamp(Date.now()) };",
+  "    if (!wing) { previewSync(rows, meta, f); return; }",
+  "    if (!rows.length) {",
+  "      // 표 모양이 달라졌을 때 알아볼 수 있게, 표 머리글(항목 이름)만 같이 보여 줍니다",
+  "      var hd = grid.filter(function(r){ return r && r.filter(function(c){ return String(c || \"\").trim(); }).length >= 3; })[0] || [];",
+  "      throw new Error(\"윙에서 받은 표에서 상품을 찾지 못했어요\" + (hd.length ? \" · 표 머리: \" + hd.slice(0, 8).map(function(c){ return String(c || \"\").trim().slice(0, 8); }).join(\" | \") : \"\"));",
+  "    }",
+  "    // 윙에서 바로 가져온 것은 묻지 않고 반영합니다 (결과를 보여 주고, 되돌릴 수 있습니다)",
+  "    meta.now = Date.now();",
+  "    var res = Core.applySync(ST, rows, meta), prev = ST;",
+  "    ST = res.state; changed();",
+  "    openSheet({ type: \"sync\", res: res, meta: meta, file: f, done: true, prev: prev });",
+  "  }).catch(function(e){",
+  "    var msg = e && e.message ? e.message : \"엑셀을 읽지 못했어요\";",
+  "    if (wing) openSheet({ type: \"wing\", need: \"open\", why: msg }); else toast(msg);",
+  "  });",
   "}",
   "function previewSync(rows, meta, file){",
   "  if (!rows.length) { toast(\"엑셀에서 상품을 찾지 못했어요\"); return; }",
@@ -1736,10 +2138,15 @@ const UI_HTML = [
   "    closeSheet(); S.tab = \"stock\"; S.f = \"all\"; S.cat = \"\"; S.idle = true; changed(); toast(\"추가했어요\");",
   "  },",
   "  import: function(){ openSheet({ type: \"import\" }); },",
+  "  wing: function(){ wingGo(\"auto\", \"윙 재고현황을 읽고 있어요.\"); },",
+  "  wingopen: function(){ wingGo(\"open\", \"윙을 여는 중이에요. 윙을 닫으면 이어서 읽어와요.\"); },",
+  "  winglater: function(){ send({ type: \"wing\", step: \"later\" }, wingReply); },",
+  "  wingdiag: function(){ send({ type: \"wing\", step: \"diag\" }); toast(\"진단 내용을 모으는 중…\"); },",
   "  pickfile: function(){ $(\"file\").click(); },",
   "  pickalt: function(){ send({ type: \"pick\" }, function(r){ if (r.file) handleFile(r.file); else if (r.err) toast(r.err); }); },",
   "  paste: function(){ send({ type: \"paste\" }, function(r){ if (!r.text) { toast(\"복사해 둔 내용이 없어요\"); return; } handleFile({ name: \"붙여넣은 스냅샷\", kind: \"json\", text: r.text, from: \"paste\" }); }); },",
   "  syncok: function(){ var sh = S.sheet, r = sh.res.report; ST = sh.res.state; fileDone(sh.file); closeSheet(); changed(); toast(\"동기화했어요\" + (r.deducted.length ? \" · 창고 자동 차감 \" + r.deducted.length + \"건\" : \"\")); },",
+  "  syncundo: function(){ var sh = S.sheet; if (sh && sh.prev) { ST = sh.prev; closeSheet(); changed(); toast(\"가져오기 전으로 되돌렸어요\"); } },",
   "  snapall: function(){ var sh = S.sheet; try { ST = Core.fromSnapshot(sh.json, ST); } catch (e) { toast(e.message); return; } fileDone(sh.file); closeSheet(); S.tab = \"home\"; changed(); toast(\"스냅샷을 불러왔어요 · 상품 \" + ST.skus.length + \"개\"); },",
   "  snapsync: function(){ var sh = S.sheet; try { previewSync(Core.rowsFromSnapshot(sh.json), { source: sh.name, syncTime: Core.str(sh.json.sync_time) || Core.stamp(Date.now()) }, sh.file); } catch (e) { toast(e.message); } },",
   "  export: function(){ var d = new Date(), p = function(n){ return String(n).padStart(2, \"0\"); }; send({ type: \"export\", name: \"inventory_snapshot_\" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + p(d.getHours()) + p(d.getMinutes()) + \".json\", text: JSON.stringify(Core.toSnapshot(ST, Date.now()), null, 2) }); toast(\"내보내는 중…\"); },",
@@ -1816,7 +2223,7 @@ const UI_HTML = [
 
 // ---------- 시작 ----------
 if (typeof __JAEGO_TEST__ !== "undefined") {
-  module.exports = { Core, Store, handleUI, buildWidget, selfUpdate, runApp, main, VERSION }
+  module.exports = { Core, Store, Wing, handleUI, wingStep, wingJS, buildWidget, selfUpdate, runApp, main, VERSION, WING_URL }
 } else {
   try { await main() } catch (e) {
     try { trail("오류: " + errText(e)) } catch (e2) {}

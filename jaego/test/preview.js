@@ -7,6 +7,7 @@ const path = require("path")
 const { chromium } = require("playwright")
 const { makeEnv, load, CODE_PATH } = require("./mock")
 const F = require("./fixtures")
+const FW = require("./fakewing")
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 
 const out = process.argv[2] || path.join(os.tmpdir(), "jaego-preview")
@@ -34,19 +35,37 @@ async function open(browser, dir, opts) {
   page.on("pageerror", (e) => errors.push(e.message))
   page.on("console", (m) => { if (m.type() === "error") errors.push("console: " + m.text()) })
   await page.clock.install({ time: new Date(F.NOW) })   // 화면의 시계는 시험 기준 시각에서 시작해 제 속도로 흐릅니다
-  let close, shown
-  const closed = new Promise((res) => { close = res }), presented = new Promise((res) => { shown = res })
+  // 앱이 만드는 화면들: loadHTML 로 만든 것은 재고 화면(같은 페이지), loadURL 로 만든 것은 윙 화면(새 페이지)
+  const V = { mainShown: 0, mainClose: null, wingShown: 0, wingClose: null, wing: null, wingFail: opts.wingPresentFails || 0 }
   class PWView {
-    async loadHTML(html) { await page.setContent(html, { waitUntil: "load" }) }
-    evaluateJavaScript(js, wait) {
-      if (!wait) return page.evaluate((code) => (0, eval)(code), js)
-      return page.evaluate((code) => new Promise((res) => { window.completion = res; (0, eval)(code) }), js)
+    async loadHTML(html) {
+      this.kind = "main"; this.page = page
+      if (V.mainShown) await page.goto("about:blank")      // 재고 화면을 다시 열 때: 진짜 폰처럼 새 화면에서 시작
+      await page.setContent(html, { waitUntil: "load" })
     }
-    present() { shown(); return closed }
+    async loadURL(url) {
+      this.kind = "wing"
+      if (!this.page) {
+        this.page = V.wing = await ctx.newPage()
+        this.page.on("request", (r) => { try { if (r.isNavigationRequest() && this.shouldAllowRequest) this.shouldAllowRequest({ url: r.url() }) } catch (e) {} })
+      }
+      await this.page.goto(url, { waitUntil: "load" })
+    }
+    evaluateJavaScript(js, wait) {
+      if (!wait) return this.page.evaluate((code) => (0, eval)(code), js)
+      return this.page.evaluate((code) => new Promise((res) => { window.completion = res; (0, eval)(code) }), js)
+    }
+    present() {
+      if (this.kind === "wing") {
+        if (V.wingFail > 0) { V.wingFail--; return Promise.resolve() }      // 재고 화면 위에 윙을 띄우지 못하는 경우
+        return new Promise((res) => { V.wingClose = res; V.wingAt = Date.now(); V.wingShown++ })
+      }
+      return new Promise((res) => { V.mainClose = res; V.mainShown++ })
+    }
   }
   const { env, globals } = makeEnv(Object.assign({ dir, config: { runsInApp: true }, WebView: PWView, realTimers: true }, opts))
   const done = new AsyncFunction(...Object.keys(globals), fs.readFileSync(CODE_PATH, "utf8"))(...Object.values(globals))
-  await presented
+  await until(() => V.mainShown > 0)
   const data = () => JSON.parse(fs.readFileSync(path.join(dir, "jaego-data", "data.json"), "utf8"))
   const sku = (id) => data().skus.find((s) => s.sku === id)
   return {
@@ -56,9 +75,17 @@ async function open(browser, dir, opts) {
     count: (sel) => page.evaluate((s) => document.querySelectorAll(s).length, sel),
     sheetOpen: () => page.evaluate(() => document.getElementById("app").classList.contains("sheet")),
     file: (name, buffer) => page.setInputFiles("#file", { name, mimeType: /json$/.test(name) ? "application/json" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer }),
-    finish: async () => { close(); await Promise.race([done, sleep(3000)]); await ctx.close(); return env },
+    V, ctx,
+    wing: () => V.wing,
+    wingShown: (n) => until(() => V.wingShown >= (n || 1), 20000),           // 윙 화면이 사람에게 보일 때까지
+    // 사람이 윙 화면을 닫음 (사람은 화면이 뜨고 1초 안에 닫지 못합니다: 앱은 바로 닫히면 '띄우지 못함'으로 봅니다)
+    wingClose: async () => { const wait = 1400 - (Date.now() - V.wingAt); if (wait > 0) await sleep(wait); const c = V.wingClose; V.wingClose = null; if (c) c() },
+    mainClose: () => { const c = V.mainClose; V.mainClose = null; if (c) c() },   // 사람이 재고 화면을 닫음
+    finish: async () => { if (V.mainClose) V.mainClose(); await Promise.race([done, sleep(3000)]); await ctx.close(); return env },
   }
 }
+// 가져오기 창 열기 (맨 위 ↻ 단추는 '윙에서 가져오기'라서, 파일 가져오기는 설정에서 엽니다)
+const openImport = async (page) => { if (await page.evaluate(() => document.getElementById("app").classList.contains("sheet"))) await page.click('#sheet [data-act="close"]'); await page.click('#dock [data-tab="set"]'); await page.click('.set[data-act="import"]') }
 const rowsWith = (change, add) => F.baseRows().map((r) => Object.assign(r, change[r.sku] || {})).concat(add || [])
 
 ;(async () => {
@@ -167,7 +194,7 @@ const rowsWith = (change, add) => F.baseRows().map((r) => Object.assign(r, chang
     await s.shot("light-8-set")
 
     // --- 엑셀 동기화: 입고중이 150 늘면 창고에서 150 차감 ---
-    await page.click('.top [data-act="import"]')
+    await openImport(page)
     await s.shot("light-9-import")
     await s.file("inventory_health_sku_info_20261226090000.xlsx", F.xlsx(F.grid(rowsWith({ "90000001": { rg: 35, inb: 150 } }))))
     ok("엑셀: 미리보기가 열림", await until(() => s.count("#sheet .sumrow")))
@@ -180,14 +207,14 @@ const rowsWith = (change, add) => F.baseRows().map((r) => Object.assign(r, chang
     eq("엑셀: 자동 차감 기록", (({ label, delta, reason }) => [label, delta, reason])(s.data().whLogs[0]), ["포근 쿠션커버 (아이보리)", -150, "쿠팡 그로스 입고 자동 차감"])
     eq("엑셀: 기준 시각은 파일 이름에서", [s.data().syncTime, s.data().syncs.length], ["2026-12-26 09:00", 1])
     // 입고 완료(입고중 → 판매가능): 다시 빼지 않음
-    await page.click('.top [data-act="import"]')
+    await openImport(page)
     await s.file("inventory_health_sku_info_20261226210000.xlsx", F.xlsx(F.grid(rowsWith({ "90000001": { rg: 180, inb: 0 } })), "inline"))
     ok("엑셀(칸 안 글자 방식): 미리보기", await until(() => s.count("#sheet .sumrow")))
     eq("엑셀: 입고 완료는 이중 차감 없음", await page.evaluate(() => Array.from(document.querySelectorAll("#sheet .sumrow b")).map((x) => x.textContent)), ["1", "0", "0", "0"])
     await page.click('#sheet [data-act="syncok"]')
     ok("엑셀: 창고 그대로", await until(() => s.sku("90000001").rgStock === 180 && s.sku("90000001").whStock === 50))
     // 새 상품 + 소폭 증가
-    await page.click('.top [data-act="import"]')
+    await openImport(page)
     await s.file("inventory_health_sku_info_20261227080000.xlsx", F.xlsx(F.grid(rowsWith({ "90000001": { rg: 182, inb: 0 } }, [{ sku: "90000008", pid: "70000002", name: "말랑 방석 사계절 의자 방석", opt: "핑크", rg: 30, inb: 0 }]))))
     ok("엑셀: 미리보기", await until(() => s.count("#sheet .sumrow")))
     eq("엑셀: 새 상품 1 · 확인 필요 1", await page.evaluate(() => Array.from(document.querySelectorAll("#sheet .sumrow b")).map((x) => x.textContent)), ["1", "0", "1", "1"])
@@ -205,14 +232,14 @@ const rowsWith = (change, add) => F.baseRows().map((r) => Object.assign(r, chang
     eq("기록: 직접 수정만", await s.count(".log"), 3)
 
     // --- 다른 방법들 ---
-    await page.click('.top [data-act="import"]')
+    await openImport(page)
     await page.click("#sheet details summary")
     await page.click('#sheet [data-act="pickalt"]')
     ok("다른 방법으로 고르기: 미리보기", await until(() => s.count("#sheet .sumrow"), 6000))
     eq("다른 방법으로 고르기: 순증가 50 → 창고 60 에서 차감", await s.text("#sheet .chg span"), "창고 60→10 (-50)")
     await page.click('#sheet [data-act="close"]')
     s.env.pasteboard = JSON.stringify(F.snapshot())
-    await page.click('.top [data-act="import"]')
+    await openImport(page)
     await page.click("#sheet details summary")
     await page.click('#sheet [data-act="paste"]')
     ok("붙여넣기: 스냅샷 창", await until(() => s.count('#sheet [data-act="snapsync"]'), 6000))
@@ -221,7 +248,7 @@ const rowsWith = (change, add) => F.baseRows().map((r) => Object.assign(r, chang
     ok("스냅샷 수치만 반영: 미리보기", await until(() => s.count("#sheet .sumrow")))
     await page.click('#sheet [data-act="close"]')
     // 스냅샷 파일을 골라 전체 바꾸기
-    await page.click('.top [data-act="import"]')
+    await openImport(page)
     await s.file("inventory_snapshot.json", Buffer.from(JSON.stringify(F.snapshot())))
     ok("스냅샷 파일: 창", await until(() => s.count('#sheet [data-act="snapall"]')))
     await page.click('#sheet [data-act="snapall"]')
@@ -259,7 +286,7 @@ const rowsWith = (change, add) => F.baseRows().map((r) => Object.assign(r, chang
     ok("내보내기: 파일 + 복사", await until(() => fs.existsSync(path.join(dir, "jaego-data", "export")) && fs.readdirSync(path.join(dir, "jaego-data", "export")).length === 1 && JSON.parse(s.env.pasteboard).skus.length === 9))
     eq("내보내기: 스냅샷 모양", Object.keys(JSON.parse(s.env.pasteboard)), ["generated_at", "sync_time", "source_excel", "hidden_skus", "hidden_groups", "wh_logs", "skus"])
     // 엑셀이 아닌 파일
-    await page.click('.top [data-act="import"]')
+    await openImport(page)
     await s.file("memo.xlsx", Buffer.from("이건 엑셀이 아님"))
     ok("엑셀이 아닌 파일: 안내만 하고 그대로", await until(async () => /엑셀/.test(await s.text("#toast"))))
     await page.click('#sheet [data-act="close"]')
@@ -319,6 +346,126 @@ const rowsWith = (change, add) => F.baseRows().map((r) => Object.assign(r, chang
     const env = await s.finish()
     eq("4: 화면 오류 없음", s.errors, [])
     eq("4: 알림창 없음", env.alerts, [])
+  }
+
+  // ===== 5. 쿠팡 윙에서 가져오기 (가짜 윙 사이트로 시험: 로그인 → 단추 한 번 → 재고 정리) =====
+  {
+    const dir = tmp()
+    await seed(dir, C.fromSnapshot(F.snapshot(), { store: "하늘상회", theme: "light" }))
+    let rows = rowsWith({ "90000003": { inb: 70 } })                  // 입고중 30 → 70
+    const fw = await FW.start(() => F.xlsx(F.grid(rows)))
+    const requestData = (u) => fetch(u.replace("//localhost:", "//127.0.0.1:")).then((r) => r.arrayBuffer()).then((b) => Buffer.from(b))
+    const s = await open(browser, dir, { wingUrl: fw.url, requestData })
+    const { page } = s
+    const sheetHas = (t, ms) => until(async () => ((await s.text("#sheet")) || "").includes(t), ms || 40000)
+    const PW = "p@ss-9f3k-secret", ID = "seller-id-zz"
+
+    // --- 로그인이 안 된 상태에서 누름 ---
+    await page.click('.top [data-act="wing"]')
+    ok("윙: 누르면 가져오는 중 표시", await sheetHas("가져오는 중", 3000))
+    await s.shot("wing-1-busy")
+    ok("윙: 로그인이 필요하다고 알려 줌", await sheetHas("윙 로그인이 필요해요"))
+    eq("윙: 로그인 전에는 아무것도 받지 않음", fw.state.exports, 0)
+    await s.shot("wing-2-login")
+    await page.click('#sheet [data-act="wingopen"]')
+    ok("윙: 윙 화면을 띄움", await s.wingShown(1))
+    const wing = s.wing()
+    ok("윙: 로그인 화면에는 손대지 않음", await wing.evaluate(() => !!document.querySelector("#pw") && !window.__jgHooked && window.__jg.caps.length === 0))
+    eq("윙: 로그인 화면에서는 어떤 단추도 대신 누르지 않음", await wing.evaluate(() => [JSON.parse(window.__jg.click("로그인")).ok, JSON.parse(window.__jg.click("엑셀 다운로드")).ok, JSON.parse(window.__jg.diag([])).tables]), [false, false, null])
+    await wing.fill("#id", ID); await wing.fill("#pw", PW)             // 로그인은 사람이 직접
+    await wing.click("#go")
+    await wing.waitForURL("**" + FW.LIST)
+    await s.wingClose()                                                       // 윙을 닫으면 앱이 이어서 읽어 옴
+    ok("윙: 로그인 뒤 알아서 받아 반영", await until(() => s.sku("90000003").whStock === 10, 40000))
+    ok("윙: 결과를 보여 줌", await sheetHas("재고를 정리했어요", 5000))
+    eq("윙: 입고중 +40 → 창고 50 → 10", await s.text("#sheet .chg span"), "창고 50→10 (-40)")
+    eq("윙: 한 번 누르면 한 번만 받음", fw.state.exports, 1)
+    eq("윙: 동기화 기록", [s.data().syncs[0].source, /10:15/.test(s.data().syncTime)], ["쿠팡 윙", true])
+    await s.shot("wing-3-done")
+
+    // --- 되돌리기 ---
+    await page.click('#sheet [data-act="syncundo"]')
+    ok("윙: 되돌리기", await until(() => s.sku("90000003").whStock === 50 && s.sku("90000003").inbound === 30))
+
+    // --- 로그인된 뒤에는 단추 한 번이면 끝 (윙이 파일을 주는 여러 방식) ---
+    let n = 39
+    for (const mode of ["xhr", "fetch", "nav", "json", "iframe", "s3"]) {
+      fw.state.mode = mode
+      rows = rowsWith({ "90000003": { inb: 70 }, "90000001": { rg: n } })
+      const before = fw.state.exports
+      await page.click('.top [data-act="wing"]')
+      ok("윙(" + mode + "): 단추 한 번으로 반영", await until(() => s.sku("90000001").rgStock === n, 40000), { got: s.sku("90000001").rgStock, want: n })
+      ok("윙(" + mode + "): 결과 창", await sheetHas("재고를 정리했어요", 5000))
+      ok("윙(" + mode + "): 재고현황을 한두 번만 요청", fw.state.exports - before >= 1 && fw.state.exports - before <= 2, fw.state.exports - before)
+      await page.click('#sheet [data-act="close"]')
+      n--
+    }
+    eq("윙: 창고 자동 차감은 한 번만", s.sku("90000003").whStock, 10)
+    eq("윙: 사람에게 윙 화면을 다시 띄우지 않음", s.V.wingShown, 1)
+
+    // --- 대신 눌러도 안 되는 화면: 사람이 한 번 직접 누름 ---
+    fw.state.mode = "trusted"
+    rows = rowsWith({ "90000003": { inb: 70 }, "90000001": { rg: 20 } })
+    await page.click('.top [data-act="wing"]')
+    ok("윙(직접): 자동으로 못 받으면 안내", await sheetHas("자동으로 받지 못했어요"))
+    await s.shot("wing-4-manual")
+    await page.click('#sheet [data-act="wingopen"]')
+    ok("윙(직접): 윙 화면을 띄움", await s.wingShown(2))
+    eq("윙(직접): 정해 둔 두 단추 말고는 누르지 않음", await wing.evaluate(() => JSON.parse(window.__jg.click("다운로드 내역")).ok), false)
+    await wing.click("#bar button"); await wing.click("#req")
+    ok("윙(직접): 사람이 누른 파일을 받아 둠", await until(() => wing.evaluate(() => window.__jg.caps.some((c) => !!c.bin))))
+    await s.wingClose()
+    ok("윙(직접): 닫으면 반영", await until(() => s.sku("90000001").rgStock === 20, 40000))
+    await page.click('#sheet [data-act="close"]')
+
+    // --- 단추가 없는(바뀐) 화면: 진단 복사 ---
+    fw.state.mode = "none"
+    await page.click('.top [data-act="wing"]')
+    ok("윙(진단): 안내", await sheetHas("자동으로 받지 못했어요"))
+    await page.click('#sheet [data-act="wingdiag"]')
+    const diag = await until(() => /"tables"/.test(s.env.pasteboard) && s.env.pasteboard)
+    const d = JSON.parse(diag || "{}")
+    ok("윙(진단): 화면 모양을 담음", d.logged === true && d.tables && d.tables[0].head[0].includes("판매가능재고") && d.caps.some((c) => c.u === "/api/list?page&size&vendorId" && c.json.list.keys.includes("skuId")), d)
+    ok("윙(진단): 주소의 값·토큰은 담지 않음", !/secret-token|A00123456/.test(diag), diag)
+    await page.click('#sheet [data-act="close"]')
+
+    // --- 비밀번호·아이디는 어디에도 남지 않음 ---
+    const all = []
+    ;(function walk(p) { for (const f of fs.readdirSync(p)) { const q = path.join(p, f); if (fs.statSync(q).isDirectory()) walk(q); else all.push(fs.readFileSync(q, "latin1")) } })(dir)
+    ok("윙: 비밀번호·아이디를 저장하지 않음", !all.concat(s.env.pasteboard).some((t) => t.includes(PW) || t.includes(ID)))
+    const env = await s.finish()
+    eq("5: 화면 오류 없음", s.errors, [])
+    eq("5: 알림창 없음", env.alerts, [])
+    await fw.close()
+  }
+
+  // ===== 6. 재고 화면 위에 윙을 띄우지 못하는 경우: 재고 화면을 닫은 뒤 윙 → 다시 재고 화면 =====
+  {
+    const dir = tmp()
+    await seed(dir, C.fromSnapshot(F.snapshot(), { store: "하늘상회", theme: "light" }))
+    const fw = await FW.start(() => F.xlsx(F.grid(rowsWith({ "90000003": { inb: 70 } }))))
+    const s = await open(browser, dir, { wingUrl: fw.url, wingPresentFails: 1 })
+    const { page } = s
+    const sheetHas = (t, ms) => until(async () => ((await s.text("#sheet")) || "").includes(t), ms || 40000)
+    await page.click('.top [data-act="wing"]')
+    ok("윙(닫은 뒤): 로그인 안내", await sheetHas("윙 로그인이 필요해요"))
+    await page.click('#sheet [data-act="wingopen"]')
+    ok("윙(닫은 뒤): 못 띄우면 다른 방법 안내", await sheetHas("띄우지 못했어요"))
+    await page.click('#sheet [data-act="winglater"]')
+    ok("윙(닫은 뒤): 닫으라고 안내", await sheetHas("이제 이 화면을 닫아 주세요", 5000))
+    await s.shot("wing-5-close-first")
+    s.mainClose()
+    ok("윙(닫은 뒤): 윙 화면을 띄움", await s.wingShown(1))
+    eq("윙(닫은 뒤): 안내 알림 한 번", s.env.alerts.map((a) => a.title), ["쿠팡 윙을 열게요"])
+    const wing = s.wing()
+    await wing.fill("#pw", "x"); await wing.click("#go"); await wing.waitForURL("**" + FW.LIST)
+    await s.wingClose()
+    ok("윙(닫은 뒤): 재고 화면이 다시 열림", await until(() => s.V.mainShown === 2, 40000))
+    ok("윙(닫은 뒤): 받아서 반영", await until(() => s.sku("90000003").whStock === 10, 10000))
+    ok("윙(닫은 뒤): 결과 창", await sheetHas("재고를 정리했어요", 5000))
+    await s.finish()
+    eq("6: 화면 오류 없음", s.errors, [])
+    await fw.close()
   }
 
   await browser.close()

@@ -16,7 +16,8 @@ const parts = read("main.js").split(/^\/\/ @@RUN@@.*\n/m)
 if (parts.length !== 2) throw new Error("main.js 에 @@RUN@@ 표시가 하나 있어야 합니다")
 // 화면 HTML 안의 자리 표시에 계산 규칙(core.js)을 넣습니다: 화면과 앱 본체가 같은 규칙을 씁니다
 const ui = read("ui.html").split("/*__CORE__*/").join(core)
-const out = head + core + "\n" + parts[0] + "// ---------- 화면 HTML (src/ui.html 에서 생성) ----------\n" +
+const out = head + core + "\n" + parts[0] + "// ---------- 쿠팡 윙 화면 안에서 도는 코드 (src/wing.js 에서 생성) ----------\n" +
+  "const WING_JS = " + lit(read("wing.js")) + "\n\n// ---------- 화면 HTML (src/ui.html 에서 생성) ----------\n" +
   "const UI_HTML = " + lit(ui) + "\n\n// ---------- 시작 ----------\n" + parts[1]
 const target = process.argv[2] ? path.resolve(process.argv[2]) : path.join(__dirname, "jaego.js")
 fs.writeFileSync(target, out)

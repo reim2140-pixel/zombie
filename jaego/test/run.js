@@ -302,9 +302,41 @@ const DAY = 86400000
     env = await run({ dir: tmp(), config: { runsInApp: true }, WebView: class { loadHTML() { return new Promise(() => {}) } evaluateJavaScript() { return new Promise(() => {}) } present() { return Promise.resolve() } } })
     ok("앱: 화면이 만들어지지 않으면 알림", env.alerts.length === 1 && /만들지 못했어요/.test(env.alerts[0].title), env.alerts)
   }
+  // 쿠팡 윙에서 가져오기: 앱 본체 쪽 (화면까지 눌러 보는 시험은 test/preview.js)
+  {
+    // 가짜 윙 화면: 정해 둔 상태만 돌려줍니다
+    const wingView = (state, log) => class {
+      async loadURL(u) { log.push("load " + u) }
+      async evaluateJavaScript(js, wait) { log.push(wait ? "collect" : /__jg\.click/.test(js) ? "click" : /__jg\.diag/.test(js) ? "diag" : "state"); return wait ? JSON.stringify({ b64: "" }) : JSON.stringify(state) }
+      present() { log.push("present"); return Promise.resolve() }
+    }
+    const a = await load({ dir: tmp() })
+    eq("윙: 기본 주소는 로켓그로스 재고현황", a.api.WING_URL, "https://wing.coupang.com/tenants/rfm-inventory/management/list")
+    ok("윙: 윙 화면 코드는 윙 사이트에서만 동작하게 묶임", /var HOST = "wing\.coupang\.com"/.test(a.api.wingJS("__jg.state()")) && /PATH = "\/tenants\/rfm-inventory\/"/.test(a.api.wingJS("__jg.state()")) && !/__HOST__|__PATH__/.test(a.api.wingJS("__jg.state()")))
+    ok("윙: 윙 화면 코드에 저장·전송하는 곳이 없음", !/localStorage|sendBeacon|document\.cookie|WebSocket/.test(a.api.wingJS("__jg.state()")))
+
+    let log = []
+    const b = await load({ dir: tmp(), WebView: wingView({ href: "https://xauth.example/login", logged: false, pw: true, ready: "complete" }, log) })
+    eq("윙: 로그인 화면이면 로그인 안내만", await b.api.handleUI({ type: "wing", step: "auto" }), { need: "login" })
+    ok("윙: 로그인 화면에서는 아무것도 누르지 않음", !log.includes("click") && !log.includes("collect"), log)
+    ok("윙: 정해진 주소 하나만 엶", log.filter((x) => /^load /.test(x)).join() === "load https://wing.coupang.com/tenants/rfm-inventory/management/list", log)
+
+    log = []
+    const c = await load({ dir: tmp(), WebView: wingView({ href: "https://wing.coupang.com/x", logged: true, on: true, ready: "complete" }, log) })
+    eq("윙: 단추를 못 찾으면 직접 눌러 달라고 안내", await c.api.handleUI({ type: "wing", step: "auto" }), { need: "manual" })
+    ok("윙: 못 찾았으면 누르지 않음", !log.includes("click"), log)
+    eq("윙: 바로 닫히면(못 띄움) 다른 방법 안내", await c.api.handleUI({ type: "wing", step: "open" }), { need: "close" })
+    eq("윙: 닫은 뒤에 열기 예약", [await c.api.handleUI({ type: "wing", step: "later" }), c.api.Wing.afterClose], [{ later: 1 }, true])
+    const dg = await c.api.handleUI({ type: "wing", step: "diag" })
+    ok("윙: 진단은 클립보드로만", /복사/.test(dg.toast) && JSON.parse(c.env.pasteboard).app === c.api.VERSION, c.env.pasteboard)
+
+    const d = await load({ dir: tmp(), WebView: class { loadURL() { return new Promise(() => {}) } evaluateJavaScript() { return new Promise(() => {}) } } })
+    const r = await d.api.handleUI({ type: "wing", step: "auto" })
+    ok("윙: 윙이 응답하지 않으면 멈추지 않고 알려 줌", r.need === "open" && /응답/.test(r.why), r)
+  }
   // 저장소에 올리는 파일에 실제 정보가 섞이지 않았는지 (지어낸 시험 자료만 있어야 함)
   {
-    const files = ["src/core.js", "src/main.js", "src/ui.html", "jaego.js", "install.js", "README.md", "test/fixtures.js", "test/run.js", "test/preview.js"].map((f) => path.join(__dirname, "..", f)).filter((f) => fs.existsSync(f))
+    const files = ["src/core.js", "src/main.js", "src/ui.html", "src/wing.js", "jaego.js", "install.js", "README.md", "test/fixtures.js", "test/fakewing.js", "test/run.js", "test/preview.js"].map((f) => path.join(__dirname, "..", f)).filter((f) => fs.existsSync(f))
     const bad = new RegExp(["\\uCEE4\\uBC84\\uD558\\uC6B0\\uC2A4", "\\uCF54\\uCF54\\uB204\\uB9AC", "\\uC704\\uB300\\uD55C\\uC5EC\\uC815"].join("|"))
     for (const f of files) ok("실제 상호·상품 이름 없음: " + path.basename(f), !bad.test(fs.readFileSync(f, "utf8")))
   }
